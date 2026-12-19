@@ -7,11 +7,15 @@ This project does the **porting and packaging**: it embeds a Node runtime that c
 
 Install one APK and it works: no Termux, no proot, no root, no computer.
 
-[Downloads](https://github.com/heenljy/dsh-android/releases) · [Screenshots](#screens) · [Migration guide](migration/README.md) · [Issues](https://github.com/heenljy/dsh-android/issues)
+[Downloads](https://github.com/heenljy/deephand/releases) · [Screenshots](#screens) · [Migration guide](migration/README.md) · [Issues](https://github.com/heenljy/deephand/issues)
 
 > **Keep your old app installed.** If you use `com.dsh.android`, the new `com.deephand.app` installs alongside it with separate storage. Follow the [migration guide](migration/README.md) and verify your data before uninstalling the old app. Matching package IDs and signatures support an in-place upgrade.
 
-## What's new in deephand 1.1.22
+## What's new in deephand 1.1.23
+
+The repository has moved to **heenljy/deephand**. On 1.1.22, open Settings → App updates and install 1.1.23 in place. The old repository serves the transition release. Future updates come from this repository.
+
+### Features from 1.1.22
 
 - Redesigned the composer, sidebar and settings. Preview Light, Dark and System in General settings and adjust text, code and terminal fonts separately.
 - Open plugins and scheduled tasks from the sidebar. Check turns, token usage and context usage below the composer.
@@ -19,11 +23,11 @@ Install one APK and it works: no Termux, no proot, no root, no computer.
 - The Work file panel lists files read or written in the current session. Fixed deletion errors, whale movement when switching modes and button flicker when changing themes.
 - Check for updates under Settings → App updates. Tap the whale five times during startup to open diagnostics.
 
-| Android release | 1.1.22 (10122) |
+| Android release | 1.1.23 (10123) |
 | --- | --- |
 | Bundled DSH | 0.3.0-rc.3 |
-| APK | `DSH-Android-v1.1.22-deephand.apk` (ARM64, about 206 MB) |
-| Repository build baseline | 1.1.22, see section 8 |
+| APK | `DSH-Android-v1.1.23-deephand.apk` (ARM64, about 206 MB) |
+| Repository build baseline | 1.1.23, see section 8 |
 
 APK SHA-256
 
@@ -48,7 +52,7 @@ This project:
 
 | Layer | Who made it | How it appears here |
 |---|---|---|
-| DSH core | DeepSeek, MIT | Mobile components and session persistence adapted in 1.1.22 |
+| DSH core | DeepSeek, MIT | Mobile components and session persistence adapted in 1.1.23 |
 | Node / bash / coreutils runtime | Termux builds, respective licenses | Embedded as-is |
 | Android port and packaging (basis) | **[yhm080315-sudo/dsh-android](https://github.com/yhm080315-sudo/dsh-android)**, MIT | 14 Java classes, `docs/PITFALLS.md`, `docs/SHIZUKU.md`, `THIRD-PARTY.md` — carried over verbatim |
 | **Additions and changes in this fork** | **This repository's maintainer** | See "Relationship to upstream" below |
@@ -63,7 +67,7 @@ This project is a **fork of [yhm080315-sudo/dsh-android](https://github.com/yhm0
 - **Upstream**: the original DSH-for-Android packaging work. Its 14 Java classes and `docs/PITFALLS.md`, `docs/SHIZUKU.md`, `THIRD-PARTY.md` are upstream's and are **carried over verbatim** here
 - **Added by this fork**: `SplashView` (launch animation), `SessionFilesBridge` (session file panel), `WebContract` (page contract), `app/assets/ui-default.js` / `ui-default.css` (mobile UI rework), splash fonts and artwork, the `dsh-deephand-preview` plugin, and the sherpa-onnx speech runtime plus the `dsh-speech-sherpa` plugin
 - **Modified by this fork**: `MainActivity` (+35 KB), `NodeServer` (+3 KB), `patches/apply-payload-patches.sh` (+3.5 KB), `scripts/build-app.sh`
-- **Versions**: Android port based on v1.0.24, repository `VERSION` 1.1.22, release 1.1.22 with DSH 0.3.0-rc.3.
+- **Versions**: Android port based on v1.0.24, repository `VERSION` 1.1.23, release 1.1.23 with DSH 0.3.0-rc.3.
 
 **Version policy for the historical 1.0.x branch**
 
@@ -120,7 +124,7 @@ The memory engine is a **[separate project, tan-memory](https://github.com/heenl
 
 ### 2.4 Character cards (planned)
 
-**Planned; not part of 1.1.22.** This section is reserved for a later release; the current APK does not have this feature.
+**Planned; not part of 1.1.23.** This section is reserved for a later release; the current APK does not have this feature.
 
 ### 2.5 Porting and runtime (the project's foundation)
 
@@ -191,7 +195,7 @@ The memory engine is a **[separate project, tan-memory](https://github.com/heenl
 
 ## 5. Android device control
 
-> These are host capabilities. The 1.1.22 runtime contains no standalone `dsh-screen-operate` package. Permissions alone do not provide model tools. Chat requires none of these privileges.
+> These are host capabilities. The 1.1.23 runtime contains no standalone `dsh-screen-operate` package. Permissions alone do not provide model tools. Chat requires none of these privileges.
 
 Ordinary apps cannot invoke `screencap` / `input`. `DeviceShell` picks a backend **per operation type**, not one global channel:
 
@@ -242,7 +246,7 @@ Check any plugin's license before installing — **some forbid commercial use or
 
 ## 8. Development and build
 
-Build on Linux x86_64 (including WSL2 with a Linux filesystem). Install JDK 21, Python 3.10+, Node.js 24 with npm 11, Bash, GNU coreutils, tar, gzip, patch, zip and the Android SDK. Install platform 30 and build-tools 29.0.3 and 35.0.0 (D8). Allow access to the npm registry. Use the main branch for the 1.1.22 source update. The original release tag predates this commit.
+Build on Linux x86_64 (including WSL2 with a Linux filesystem). Install JDK 21, Python 3.10+, Node.js 24 with npm 11, Bash, GNU coreutils, tar, gzip, patch, zip and the Android SDK. Install platform 30 and build-tools 29.0.3 and 35.0.0 (D8). Allow access to the npm registry. Check out tag v1.1.23 for the matching source.
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
@@ -251,7 +255,7 @@ bash scripts/build-app.sh
 
 The script checks SHA-256 hashes of bundled ARM64 dependencies (Node, OCR, JNI and Android libraries), installs DSH from kernel/package-lock.json with lifecycle scripts disabled, applies patches/deephand in a temporary directory and builds both plugins from plugins/. No previous APK, phone or Gradle project is required. See [third-party notices](deps/THIRD-PARTY-NOTICES.md).
 
-Output is `out/deephand-1.1.22.apk`. Each run creates a disposable test key, so it cannot update an official installation. To keep your own signing identity, set KEYSTORE to an existing keystore outside the repository, KS_ALIAS to its alias and KS_PASS to the shared key/store password via the environment. Never commit keys or passwords. Build timestamps and signatures vary.
+Output is `out/deephand-1.1.23.apk`. Each run creates a disposable test key, so it cannot update an official installation. To keep your own signing identity, set KEYSTORE to an existing keystore outside the repository, KS_ALIAS to its alias and KS_PASS to the shared key/store password via the environment. Never commit keys or passwords. Build timestamps and signatures vary.
 
 ## 9. Technical design and platform adaptation
 
@@ -364,7 +368,7 @@ With that file present, `backupUserState()` and `restoreUserState()` both return
 
 The full inventory and obligations are in [THIRD-PARTY.md](THIRD-PARTY.md); the notice text shipped inside the payload is `payload/THIRD-PARTY-NOTICES.md` (after install: `files/runtime/THIRD-PARTY-NOTICES.md`; the diagnostics page at `http://127.0.0.1:3097/` prints it too).
 
-**Plugins verified in the 1.1.22 APK**
+**Plugins verified in the 1.1.23 APK**
 
 | Plugin | Version | License | Notes |
 |---|---|---|---|
@@ -374,7 +378,7 @@ The full inventory and obligations are in [THIRD-PARTY.md](THIRD-PARTY.md); the 
 
 ### Historical licensing note for 1.0.x
 
-> The following applies to earlier APKs. The 1.1.22 runtime did not contain a standalone `dsh-screen-operate` package.
+> The following applies to earlier APKs. The 1.1.23 runtime did not contain a standalone `dsh-screen-operate` package.
 
 | Plugin | Version | License | Notes |
 |---|---|---|---|
@@ -388,7 +392,7 @@ Specifically:
 - This project does **not** declare it MIT and does **not** include it under `LICENSE`; `LICENSE` covers this fork's own code only
 - It ships in the APK **in the same form upstream ships it**, on the same distribution terms
 - Using or redistributing that plugin separately requires contacting its author
-- **Rights-holder channel**: if you hold the rights to `dsh-screen-operate` and object to it being distributed with this APK, open an [issue](https://github.com/heenljy/dsh-android/issues) and it will be removed from the payload in the next version
+- **Rights-holder channel**: if you hold the rights to `dsh-screen-operate` and object to it being distributed with this APK, open an [issue](https://github.com/heenljy/deephand/issues) and it will be removed from the payload in the next version
 
 Earlier builds also carried `dsh-skin-whale-fantasy` (`CC-BY-NC-SA-4.0`, non-commercial and share-alike — it cannot be redistributed in a bundle), plus `dsh-boot-animation` and `dsh-pro-mode-splash`, all since removed; on upgrade the app clears leftover rows from the profile config.
 

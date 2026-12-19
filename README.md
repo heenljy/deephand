@@ -7,11 +7,15 @@
 
 装一个 APK 就能用：不需要 Termux、不需要 proot、不需要 root、不需要电脑。
 
-[下载 APK](https://github.com/heenljy/dsh-android/releases) · [产品截图](#screens) · [旧版迁移](migration/README.md) · [反馈问题](https://github.com/heenljy/dsh-android/issues)
+[下载 APK](https://github.com/heenljy/deephand/releases) · [产品截图](#screens) · [旧版迁移](migration/README.md) · [反馈问题](https://github.com/heenljy/deephand/issues)
 
 > **旧版用户请先保留原应用。** 如果包名是 `com.dsh.android`，安装 `com.deephand.app` 后两个应用可以共存，旧数据不会自动转入。请按[迁移指南](migration/README.md)导入并核对数据。同包名、同签名的用户可直接覆盖升级。
 
-## deephand 1.1.22 更新
+## deephand 1.1.23 更新
+
+仓库已更名为 **heenljy/deephand**。1.1.22 用户可在「设置 → 应用更新」安装 1.1.23，无需卸载。旧地址仅用于提供过渡更新，之后的版本在新仓库发布。
+
+### 继承自 1.1.22 的功能
 
 - 重新设计了黑白主题、输入框、侧栏和设置。可在「设置 → 通用设置」选择浅色、深色或跟随系统。
 - 从侧栏进入插件和自动化任务。输入框下方可查看轮次、Token 消耗和上下文用量。
@@ -20,11 +24,11 @@
 - 「通用设置」顶部并排预览三种外观。字号可直接选择，正文、代码和终端字体可在「更多字体设置」中单独调整。
 - 工作模式的文件面板按当前会话列出读取和写入的文件。修复会话删除失败、切换模式时鲸鱼跳动和主题切换时按钮闪烁。
 
-| Android 发行版 | 1.1.22（10122） |
+| Android 发行版 | 1.1.23（10123） |
 | --- | --- |
 | 内嵌 DSH | 0.3.0-rc.3 |
-| 安装包 | `DSH-Android-v1.1.22-deephand.apk`（ARM64，约 206 MB） |
-| 仓库构建基线 | 1.1.22，见第 8 节 |
+| 安装包 | `DSH-Android-v1.1.23-deephand.apk`（ARM64，约 206 MB） |
+| 仓库构建基线 | 1.1.23，见第 8 节 |
 
 安装包 SHA-256
 
@@ -49,7 +53,7 @@
 
 | 层 | 谁做的 | 在本项目里的形态 |
 |---|---|---|
-| DSH 本体 | 上游 DeepSeek，MIT | 1.1.22 对移动端组件和会话持久化做了适配 |
+| DSH 本体 | 上游 DeepSeek，MIT | 1.1.23 对移动端组件和会话持久化做了适配 |
 | Node / bash / coreutils 等运行时 | Termux 构建，各自许可 | 原样内嵌 |
 | Android 移植与封装（基础） | **[yhm080315-sudo/dsh-android](https://github.com/yhm080315-sudo/dsh-android)**，MIT | 14 个 Java 类、`docs/PITFALLS.md`、`docs/SHIZUKU.md`、`THIRD-PARTY.md`，本仓库逐字沿用 |
 | **本 fork 的新增与改动** | **本仓库维护者** | 见下方「与上游的关系」 |
@@ -64,7 +68,7 @@
 - **上游**：最初的 DSH-for-Android 打包方案，14 个 Java 类与 `docs/PITFALLS.md`、`docs/SHIZUKU.md`、`THIRD-PARTY.md` 均来自上游，本仓库**逐字沿用**
 - **本 fork 新增**：`SplashView`（启动动画）、`SessionFilesBridge`（会话文件面板）、`WebContract`（页面契约）、`app/assets/ui-default.js` / `ui-default.css`（移动端 UI 改造）、启动动画字体与图片、`dsh-deephand-preview` 插件、sherpa-onnx 语音运行时与 `dsh-speech-sherpa` 插件
 - **本 fork 修改**：`MainActivity`（+35 KB）、`NodeServer`（+3 KB）、`patches/apply-payload-patches.sh`（+3.5 KB）、`scripts/build-app.sh`
-- **版本对照**：Android 移植方案源自 v1.0.24，仓库 `VERSION` 为 1.1.22，1.1.22 发行包的内核已更新至 DSH 0.3.0-rc.3。
+- **版本对照**：Android 移植方案源自 v1.0.24，仓库 `VERSION` 为 1.1.23，1.1.23 发行包的内核已更新至 DSH 0.3.0-rc.3。
 
 **历史版本策略（以下仅指 1.0.x 分支）**
 
@@ -121,7 +125,7 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 ### 2.4 角色卡功能（后续更新）
 
-**规划中，尚未包含在 1.1.22 里。** 本节预留给后续版本，当前发布的 APK 不具备该功能。
+**规划中，尚未包含在 1.1.23 里。** 本节预留给后续版本，当前发布的 APK 不具备该功能。
 
 ### 2.5 移植与运行时（本项目的基础工作）
 
@@ -192,7 +196,7 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 ## 5. Android 设备控制能力
 
-> 以下是 Android 宿主的可用通道。1.1.22 未检出旧版 `dsh-screen-operate` 包，系统授权不代表模型已具备对应工具。普通聊天无需开启这些权限。
+> 以下是 Android 宿主的可用通道。1.1.23 未检出旧版 `dsh-screen-operate` 包，系统授权不代表模型已具备对应工具。普通聊天无需开启这些权限。
 
 `screencap` / `input` 这类命令普通应用调不到。`DeviceShell` **按操作类型**选后端，而不是全局一条通道：
 
@@ -250,7 +254,7 @@ DSH 的插件机制原样可用。两条入口：
 
 ## 8. 开发环境与构建
 
-使用 Linux x86_64 或 WSL2 的 Linux 文件系统。准备 JDK 21、Python 3.10+、Node.js 24、npm 11、Bash、GNU coreutils、tar、gzip、patch、zip 和 Android SDK。通过 SDK Manager 安装 platform 30、build-tools 29.0.3 和 35.0.0（D8）。构建时需要访问 npm。1.1.22 的源码补充在原发行标签之后，请从 main 获取。
+使用 Linux x86_64 或 WSL2 的 Linux 文件系统。准备 JDK 21、Python 3.10+、Node.js 24、npm 11、Bash、GNU coreutils、tar、gzip、patch、zip 和 Android SDK。通过 SDK Manager 安装 platform 30、build-tools 29.0.3 和 35.0.0（D8）。构建时需要访问 npm。可从 v1.1.23 标签获取对应源码。
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
@@ -259,7 +263,7 @@ bash scripts/build-app.sh
 
 脚本校验仓库内 ARM64 运行依赖（Node、OCR、JNI 和 Android 库）的 SHA-256，按 kernel/package-lock.json 安装 DSH 并禁用 npm 生命周期脚本，在临时目录中应用 patches/deephand 补丁，从 plugins/ 重新打包两个插件。无需旧 APK、手机或 Gradle。参见[第三方声明](deps/THIRD-PARTY-NOTICES.md)。
 
-产物为 `out/deephand-1.1.22.apk`。每次默认生成一次性测试签名，不能覆盖官方安装。需要持续更新自签版本时，通过环境变量 KEYSTORE 指向仓库外已有密钥库，KS_ALIAS 指定别名，KS_PASS 提供相同的库密码和密钥密码。请勿提交密钥和密码。构建时间和签名会影响 APK 哈希。
+产物为 `out/deephand-1.1.23.apk`。每次默认生成一次性测试签名，不能覆盖官方安装。需要持续更新自签版本时，通过环境变量 KEYSTORE 指向仓库外已有密钥库，KS_ALIAS 指定别名，KS_PASS 提供相同的库密码和密钥密码。请勿提交密钥和密码。构建时间和签名会影响 APK 哈希。
 
 ## 9. 技术设计与平台适配
 
@@ -375,7 +379,7 @@ mkdir -p /sdcard/deephand/.dsh-state && touch /sdcard/deephand/.dsh-state/NO-BAC
 
 完整清单与义务见 [THIRD-PARTY.md](THIRD-PARTY.md)；随载荷进包的全文声明在 `payload/THIRD-PARTY-NOTICES.md`（装好后位于 `files/runtime/THIRD-PARTY-NOTICES.md`，诊断页 `http://127.0.0.1:3097/` 也会打印）。
 
-**1.1.22 安装包中的插件**
+**1.1.23 安装包中的插件**
 
 | 插件 | 版本 | 许可 | 说明 |
 |---|---|---|---|
@@ -385,7 +389,7 @@ mkdir -p /sdcard/deephand/.dsh-state && touch /sdcard/deephand/.dsh-state/NO-BAC
 
 ### 1.0.x 历史许可说明
 
-> 下文记录早期 APK 的分发情况。1.1.22 运行时未检出独立的 `dsh-screen-operate` 包。
+> 下文记录早期 APK 的分发情况。1.1.23 运行时未检出独立的 `dsh-screen-operate` 包。
 
 | 插件 | 版本 | 许可 | 说明 |
 |---|---|---|---|
@@ -399,7 +403,7 @@ mkdir -p /sdcard/deephand/.dsh-state && touch /sdcard/deephand/.dsh-state/NO-BAC
 - 本项目**不对它声明 MIT**，**不把它纳入 `LICENSE` 覆盖范围**；`LICENSE` 只覆盖本 fork 自有代码
 - 它随 APK 以**上游原有的形式**分发，与上游的分发口径相同
 - 需要单独使用或再分发该插件，请联系其作者
-- **权利人异议通道**：如果你是 `dsh-screen-operate` 的权利人，认为它不应随本 APK 分发，请在 [Issues](https://github.com/heenljy/dsh-android/issues) 提出，我会在下一个版本把它从载荷中移除
+- **权利人异议通道**：如果你是 `dsh-screen-operate` 的权利人，认为它不应随本 APK 分发，请在 [Issues](https://github.com/heenljy/deephand/issues) 提出，我会在下一个版本把它从载荷中移除
 
 早期版本还曾带过 `dsh-skin-whale-fantasy`（`CC-BY-NC-SA-4.0`，禁止商用且具传染性，不能随包分发）、`dsh-boot-animation`、`dsh-pro-mode-splash`，现已从载荷移除；升级时应用会清掉 profile 配置里遗留的对应行。
 

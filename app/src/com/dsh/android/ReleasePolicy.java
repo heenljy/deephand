@@ -6,7 +6,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class ReleasePolicy {
-    static final String REPO = "heenljy/dsh-android";
+    static final String REPO = "heenljy/deephand";
     static final String FEED = "https://api.github.com/repos/" + REPO + "/releases?per_page=30";
     private static final Pattern TAG = Pattern.compile("v([1-9][0-9]{0,3})\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)");
     final String version, url, hash;

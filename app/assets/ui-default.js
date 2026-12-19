@@ -400,7 +400,7 @@
           const hint=document.createElement('small');hint.textContent='账号与余额';name.append(hint)
         }else if(label==='模型')sub=document.querySelector('[data-dh-model=active]')?.innerText.trim()
         else if(label==='通用设置')sub=document.body.hasAttribute('data-ds-dark-theme')?'深色':'浅色'
-        else if(label==='关于 deephand')sub='1.1.22'
+        else if(label==='关于 deephand')sub='1.1.23'
         // A session's mode is independent of the default preset.
         if(sub){
           const note=document.createElement('small');note.className='dh-trailing'
@@ -421,11 +421,11 @@
     function about(){
       page('关于 deephand')
       var brand=document.createElement('div');brand.className='dh-about'
-      brand.innerHTML='<b>deephand</b><small>1.1.22 · DSH 0.3.0-rc.3</small>'
+      brand.innerHTML='<b>deephand</b><small>1.1.23 · DSH 0.3.0-rc.3</small>'
       box.appendChild(brand)
       var link=document.createElement('a');link.className='dh-line'
-      link.href='https://github.com/heenljy/dsh-android'
-      link.innerHTML=dhIcon('link')+'<span>GitHub 仓库<small>github.com/heenljy/dsh-android</small></span>'+dhIcon('next')
+      link.href='https://github.com/heenljy/deephand'
+      link.innerHTML=dhIcon('link')+'<span>GitHub 仓库<small>github.com/heenljy/deephand</small></span>'+dhIcon('next')
       box.appendChild(link)
       line('首次使用','play',intro)
       line('诊断控制台','code',function(){location.href='deephand://console'})

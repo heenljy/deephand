@@ -94,10 +94,10 @@ final class UpdatePage extends Dialog {
         row.setOnClickListener(new View.OnClickListener(){public void onClick(View v){auto.toggle();}});
         View rule=new View(host);rule.setBackgroundColor(fill);box.addView(rule,-1,dp(1));
         LinearLayout repo=new LinearLayout(host);repo.setGravity(Gravity.CENTER_VERTICAL);
-        repo.addView(column("GitHub 发布页","heenljy/dsh-android"),new LinearLayout.LayoutParams(0,-2,1));
+        repo.addView(column("GitHub 发布页","heenljy/deephand"),new LinearLayout.LayoutParams(0,-2,1));
         repo.addView(text("›",23,quiet,false),dp(36),-2);addRow(box,repo);
         repo.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
-            try {host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/heenljy/dsh-android/releases")));}
+            try {host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/heenljy/deephand/releases")));}
             catch(ActivityNotFoundException e){Toast.makeText(host,"未找到浏览器",Toast.LENGTH_SHORT).show();}
         }});
         box.addView(new View(host),-1,dp(18));
