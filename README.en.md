@@ -1,5 +1,5 @@
-中文 | [English](README.en.md)
-# DSH for Android
+[中文](README.md) | English
+# deephand · DSH for Android
 
 Port the official [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (DSH) to Android and package it as a **standalone app**.
 
@@ -7,15 +7,29 @@ This project does the **porting and packaging**: it embeds a Node runtime that c
 
 Install one APK and it works: no Termux, no proot, no root, no computer.
 
-> **Status**: Working. Verified on an Android 17 device (page load, sessions, image upload, plugin loading, file reads and writes, screenshots and taps).
-> **The trade-off**: `targetSdk` must stay at 28, so this **cannot ship on Google Play**. Why: [docs/PITFALLS.md](docs/PITFALLS.md).
+[Downloads](https://github.com/heenljy/dsh-android/releases) · [Screenshots](#screens) · [Migration guide](migration/README.md) · [Issues](https://github.com/heenljy/dsh-android/issues)
 
-| Version (from `VERSION`) | |
-|---|---|
-| This project | **1.0.24** (`versionCode` 10024) |
-| Embedded DSH | **0.2.1-rc.2** |
-| `versionName` | `1.0.24+dsh.0.2.1-rc.2` |
-| Artifact | `DSH-Android-v1.0.24-dsh0.2.1-rc.2.apk` (~234 MB; ~600 MB of runtime once extracted) |
+> **Keep your old app installed.** If you use `com.dsh.android`, the new `com.deephand.app` installs alongside it with separate storage. Follow the [migration guide](migration/README.md) and verify your data before uninstalling the old app. Matching package IDs and signatures support an in-place upgrade.
+
+## What's new in deephand 1.1.22
+
+- Redesigned the composer, sidebar and settings. Preview Light, Dark and System in General settings and adjust text, code and terminal fonts separately.
+- Open plugins and scheduled tasks from the sidebar. Check turns, token usage and context usage below the composer.
+- Drafts enter session history only on first send. Verified empty legacy sessions move to local trash on startup. There is no in-app restore button.
+- The Work file panel lists files read or written in the current session. Fixed deletion errors, whale movement when switching modes and button flicker when changing themes.
+- Check for updates under Settings → App updates. Tap the whale five times during startup to open diagnostics.
+
+| Android release | 1.1.22 (10122) |
+| --- | --- |
+| Bundled DSH | 0.3.0-rc.3 |
+| APK | `DSH-Android-v1.1.22-deephand.apk` (ARM64, about 206 MB) |
+| Repository build baseline | 1.0.27, see section 8 |
+
+APK SHA-256
+
+```text
+8aa1a7f0b445c0f29e71450437f67845903fa759a08a0029d6f483c64815d0dd
+```
 
 ---
 
@@ -34,11 +48,11 @@ This project:
 
 | Layer | Who made it | How it appears here |
 |---|---|---|
-| DSH itself (agent, sessions, tools, web UI) | Upstream DeepSeek, MIT | Embedded as-is; its product features are unchanged |
+| DSH core | DeepSeek, MIT | Mobile components and session persistence adapted in 1.1.22 |
 | Node / bash / coreutils runtime | Termux builds, respective licenses | Embedded as-is |
 | Android port and packaging (basis) | **[yhm080315-sudo/dsh-android](https://github.com/yhm080315-sudo/dsh-android)**, MIT | 14 Java classes, `docs/PITFALLS.md`, `docs/SHIZUKU.md`, `THIRD-PARTY.md` — carried over verbatim |
 | **Additions and changes in this fork** | **This repository's maintainer** | See "Relationship to upstream" below |
-| Mobile layout / screen-operation plugins | Third party or this project, see §13 | Shipped in the payload; source not in this repository |
+| Mobile plugins | Third parties and this project | See section 13 |
 
 > This project does **not** reimplement DSH's agent, session management, or tool system, and does not claim those upstream capabilities as its own contribution.
 
@@ -49,9 +63,9 @@ This project is a **fork of [yhm080315-sudo/dsh-android](https://github.com/yhm0
 - **Upstream**: the original DSH-for-Android packaging work. Its 14 Java classes and `docs/PITFALLS.md`, `docs/SHIZUKU.md`, `THIRD-PARTY.md` are upstream's and are **carried over verbatim** here
 - **Added by this fork**: `SplashView` (launch animation), `SessionFilesBridge` (session file panel), `WebContract` (page contract), `app/assets/ui-default.js` / `ui-default.css` (mobile UI rework), splash fonts and artwork, the `dsh-deephand-preview` plugin, and the sherpa-onnx speech runtime plus the `dsh-speech-sherpa` plugin
 - **Modified by this fork**: `MainActivity` (+35 KB), `NodeServer` (+3 KB), `patches/apply-payload-patches.sh` (+3.5 KB), `scripts/build-app.sh`
-- **Version comparison**: this repo's `VERSION` is **1.0.24 / embedded DSH 0.2.1-rc.2**; upstream has released **v1.0.26 / DSH 0.2.2-rc.5**, so this fork is based on an earlier upstream version
+- **Versions**: Android port based on v1.0.24, repository `VERSION` 1.0.27, release 1.1.22 with DSH 0.3.0-rc.3.
 
-**Version policy (not tracking upstream)**
+**Version policy for the historical 1.0.x branch**
 
 This project is developed from upstream DSH Android **v1.0.24**. To keep the current Android runtime environment and porting approach stable, it **does not proactively sync later upstream releases**. Necessary security fixes and compatibility fixes are pulled in selectively, case by case.
 
@@ -76,21 +90,21 @@ The app has two working styles that do not interfere with each other:
 
 | Mode | For | Carries |
 |---|---|---|
-| **Chat** | Everyday conversation and questions | Chat, web search, long-term memory |
+| **Chat** | Everyday questions | Chat, with search and optional memory if configured |
 | **Work** | Writing code, editing files, running commands | Shell, file operations, and other work tools |
 
 **The problem it solves**: an ordinary chat accidentally triggering a shell command or a file change.
 
 It is enforced at two layers:
 
-- **Separate session directories**: chat sessions live in `~/.dsh-chat`, work sessions live in the workspace directory you pick (`NodeServer.java`), and the two never share a directory
-- **Mode-aware chrome**: the folder button and workspace chip appear only in a settled Work mode and are hidden in Chat (`app/assets/ui-default.js`). Because the site renders one frame of stale data during a switch, there is a 350 ms settle window so the controls do not flicker
+- **Separate directories**: Chat uses a dedicated `.dsh-chat` directory. Work uses the chosen workspace.
+- **Mode-aware UI**: Choose a workspace before sending. Open the file panel in the top right after starting a Work session.
 
 ### 2.2 Long-term memory (optional, a separate project)
 
 The memory engine is a **[separate project, tan-memory](https://github.com/heenljy/tan-memory)**. It is **not built into this app** and **not shipped in the APK**.
 
-- It is installed as a **plugin**: drop its tgz into `/sdcard/DSH/plugins/` and restart the app
+- It is installed as a **plugin**: drop its tgz into `/sdcard/deephand/plugins/` and restart the app
 - Once installed it works with DSH's existing capabilities: memory enters context through the system prompt, retrieval goes through `memory_search` / `memory_recall`, and its management page lives at `/memory`
 - It pairs well with mode separation: long-term memory matters most in Chat mode, while Work mode leans on code and file context
 - The UI already reserves a mount point for its memory panel (`/memory?embed=1`); **without the plugin that panel does not exist**
@@ -101,12 +115,12 @@ The memory engine is a **[separate project, tan-memory](https://github.com/heenl
 
 - **UI rework**: `app/assets/ui-default.js` / `ui-default.css` adapt upstream's web UI to mobile — safe-area handling, mode-aware control visibility, sidebar and header layout, and a preview back button that follows the real header height
 - **Android adaptation**: WebView hosting, `<input type=file>` wired to the system picker, "open produced files in another app", unpack-then-execute (the reason for targetSdk 28), and the bionic runtime swap
-- **Launch animation**: a native `SplashView` pixel whale with unpack progress and connection state; console colors and background are configurable (`/sdcard/DSH/launcher/theme.conf`)
-- **On-device speech**: `SpeechBridge` + sherpa-onnx + SenseVoiceSmall — local recognition, no network, no per-call cost
+- **Launch animation**: Native `SplashView` shows the whale and progress. Tap the whale five times for diagnostics.
+- **On-device speech**: `SpeechBridge` + sherpa-onnx + SenseVoiceSmall. Download the model once for local recognition.
 
 ### 2.4 Character cards (planned)
 
-**Planned; not part of 1.0.24.** This section is reserved for a later release; the current APK does not have this feature.
+**Planned; not part of 1.1.22.** This section is reserved for a later release; the current APK does not have this feature.
 
 ### 2.5 Porting and runtime (the project's foundation)
 
@@ -114,24 +128,25 @@ The memory engine is a **[separate project, tan-memory](https://github.com/heenl
 - Extracts to the private directory on launch and runs `dsh web` as a child process; upgrades rename the old tree aside instead of deleting in place, avoiding `EACCES` stalls
 - Device control (capture/tap/swipe/type/OCR), diagnostics, and optional self-update are covered in later sections
 - `patches/` maintains a dozen-plus payload patches for bionic and Android sandbox differences; `scripts/check-tag.sh` performs mechanical pre-release checks
+<a id="screens"></a>
 
 ## 3. Screenshots
 
-The native console shown at launch (unpacking and connecting progress):
+<p align="center">
+  <a href="docs/images/01-splash.jpg"><img src="docs/images/01-splash.jpg" width="31%" alt="Launch screen in dark mode"></a>
+  <a href="docs/images/04-home-chat-mode.jpg"><img src="docs/images/04-home-chat-mode.jpg" width="31%" alt="Chat home in dark mode"></a>
+  <a href="docs/images/03-home-work-mode.jpg"><img src="docs/images/03-home-work-mode.jpg" width="31%" alt="Work home with a folder selected in light mode"></a>
+  <br>
+  <sub>Launch · Chat · Work</sub>
+</p>
 
-![Launch console](docs/images/01-splash.jpg)
-
-Sidebar: sessions, plugins, automation, workspaces:
-
-![Sidebar](docs/images/02-sidebar.jpg)
-
-Home (work mode):
-
-![Home — work mode](docs/images/03-home-work-mode.jpg)
-
-Home (chat mode):
-
-![Home — chat mode](docs/images/04-home-chat-mode.jpg)
+<p align="center">
+  <a href="docs/images/02-sidebar.jpg"><img src="docs/images/02-sidebar.jpg" width="31%" alt="Sidebar with workspaces, plugins and scheduled tasks"></a>
+  <a href="docs/images/05-conversation.jpg"><img src="docs/images/05-conversation.jpg" width="31%" alt="Conversation with turn count, token usage and context usage"></a>
+  <a href="docs/images/06-appearance.jpg"><img src="docs/images/06-appearance.jpg" width="31%" alt="General settings with theme, language and font controls"></a>
+  <br>
+  <sub>Workspaces and shortcuts · Conversation and token usage · General settings</sub>
+</p>
 
 ---
 
@@ -170,11 +185,13 @@ Home (chat mode):
    dsh/node_modules/<third-party plugins>   see §13
 ```
 
-**Startup**: extract the payload → build the profile's `node_modules` view → sideload `/sdcard/DSH/plugins/*.tgz` → start `dsh web` → poll the page until the client plugin graph is injected → attach the WebView.
+**Startup**: extract the payload → build the profile's `node_modules` view → sideload `/sdcard/deephand/plugins/*.tgz` → start `dsh web` → poll the page until the client plugin graph is injected → attach the WebView.
 
 ---
 
 ## 5. Android device control
+
+> These are host capabilities. The 1.1.22 runtime contains no standalone `dsh-screen-operate` package. Permissions alone do not provide model tools. Chat requires none of these privileges.
 
 Ordinary apps cannot invoke `screencap` / `input`. `DeviceShell` picks a backend **per operation type**, not one global channel:
 
@@ -198,11 +215,13 @@ See [docs/SHIZUKU.md](docs/SHIZUKU.md).
 
 Download the APK from Releases and install it (allow "install unknown apps").
 
-- First launch extracts the runtime, ~6 seconds
+- Wait for extraction, then sign in to DeepSeek or configure an API key. Model calls require internet access and provider charges may apply.
 - Data lives in the app's private directory: `files/home/.dsh/` (sessions, attachments, credentials) and `files/runtime/` (runtime)
-- Upgrades keep data; **a device with the official APK cannot be upgraded with a self-built one** (different signature — uninstall first, which wipes data)
-- Plugins go in `/sdcard/DSH/plugins/*.tgz`; restart the app to install
-- Console appearance: edit `/sdcard/DSH/launcher/theme.conf`, effective next launch (see [docs/APPEARANCE.md](docs/APPEARANCE.md))
+- For a changed package ID, see the [migration guide](migration/README.md). A signature mismatch prevents an in-place update. Back up first, as uninstalling wipes private data.
+- Plugins go in `/sdcard/deephand/plugins/*.tgz`; restart the app to install
+- Console appearance: edit `/sdcard/deephand/launcher/theme.conf`, effective next launch (see [docs/APPEARANCE.md](docs/APPEARANCE.md))
+
+Start with read-only access in Work. Grant write access only when needed. Review the shared storage backup policy in section 11.
 
 ---
 
@@ -210,18 +229,20 @@ Download the APK from Releases and install it (allow "install unknown apps").
 
 DSH's plugin mechanism works unchanged. Two entry points:
 
-1. **Sideload**: drop an npm tarball into `/sdcard/DSH/plugins/` and restart the app
+1. **Sideload**: drop an npm tarball into `/sdcard/deephand/plugins/` and restart the app
 2. **Third-party catalog**: the in-app "Plugins" page uses upstream's plugin mechanism
 
 Plugins install into `files/home/.dsh/profiles/web/node_modules` (a **real directory** in user data); runtime packages are symlinked in, so replacing the runtime does not disturb installed plugins.
 
-**On memory**: the memory engine ([tan-memory](https://github.com/heenljy/tan-memory), formerly `dsh-memory`) is a **separate project**, not a built-in feature of this app and not shipped in the APK. To use it, build its tarball and drop it into `/sdcard/DSH/plugins/` following its own instructions.
+**On memory**: the memory engine ([tan-memory](https://github.com/heenljy/tan-memory), formerly `dsh-memory`) is a **separate project**, not a built-in feature of this app and not shipped in the APK. To use it, build its tarball and drop it into `/sdcard/deephand/plugins/` following its own instructions.
 
 Check any plugin's license before installing — **some forbid commercial use or redistribution**.
 
 ---
 
 ## 8. Development and build
+
+> **The repository build baseline is 1.0.27.** These steps and the tests in section 9 document the original port. The repository lacks the complete 1.1.22 sources, so these commands cannot reproduce the release APK.
 
 **Prerequisites**
 
@@ -248,7 +269,7 @@ bash scripts/check-tag.sh              # mechanical pre-release checks
 - Signing: `scripts/build-app.sh` generates `keystore.jks` and its password file on first run; **neither is committed** (`.gitignore`), and losing them means no more in-place upgrades
 - `app/libs/*.jar` and `app/jni/lib/` are prebuilt dependencies extracted by `fetch-sherpa.sh`; also not committed
 
-> ⚠️ **Known reproducibility gap**: `install-dsh.sh` installs only `@deepseek-ai/dsh` and **does not** install the two third-party plugins actually present in the shipped payload (`dsh-screen-operate`, `dsh-web-mobile`, see §13). A payload built from the current scripts lacks them; you must install them into `bionic-dsh/node_modules` yourself to match a published APK.
+> **Historical build gap**: `install-dsh.sh` omitted `dsh-screen-operate` and `dsh-web-mobile` from the earlier build. Section 13 lists the plugins verified for 1.1.22.
 
 ---
 
@@ -309,20 +330,22 @@ A checkpoint is only valid for the archive that produced it; resuming against a 
 |---|---|
 | No iOS | iOS forbids fork/exec; the premise fails |
 | Not on Google Play | See targetSdk 28 |
-| Large APK | ~234 MB (the whole Node runtime is inside; ~600 MB extracted) |
-| Native modules | Any npm package with a prebuilt `.node` has no Android build |
-| Slow first launch | ~6 seconds to extract (one time) |
+| Size | About 206 MB plus space for extraction |
+| Native modules | Desktop `.node` modules may need Android builds |
+| First launch | Extraction time varies by device |
 | Verified on one device only | Only an Android 17 device has been validated |
-| Build is not fully reproducible | See the gap in §8: two third-party plugins are not installed by the scripts |
+| Reproducibility | See section 8 for source and dependency differences |
 | Patches are ongoing cost | Upstream changes to related code require re-adaptation |
 
 ---
 
 ## 11. Security and privacy
 
+All-files access can expose most shared files. Choose only the folder you need. Voice input requires microphone permission and a model download for local recognition. Model requests may transmit messages and file contents. The bundled session log upload and product analytics components have been removed. Never attach migration backups to public issues.
+
 **Credential mirror (important)**
 
-The app mirrors three files to shared storage at `/sdcard/DSH/.dsh-state/` so a reinstall does not require re-entering the API key:
+The app mirrors three files to shared storage at `/sdcard/deephand/.dsh-state/` so a reinstall does not require re-entering the API key:
 
 - `.credentials.yaml` (API key)
 - `profiles/web/cordis.patch.yml`
@@ -333,10 +356,10 @@ The app mirrors three files to shared storage at `/sdcard/DSH/.dsh-state/` so a 
 **How to disable** (the mirror is rebuilt every launch, so deleting the directory alone does nothing):
 
 ```bash
-mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
+mkdir -p /sdcard/deephand/.dsh-state && touch /sdcard/deephand/.dsh-state/NO-BACKUP
 ```
 
-With that file present, `backupUserState()` and `restoreUserState()` both return immediately — no mirroring and no restore; the cost is re-entering the API key after a reinstall. Delete the file to restore the behavior.
+With that file present, `backupUserState()` and `restoreUserState()` both return immediately — no mirroring and no restore; the cost is re-entering the API key after a reinstall. Delete the file to restore the behavior. The marker does not delete existing copies. Check shared storage separately, including `/sdcard/DSH/.dsh-state/` from older versions.
 
 **Other**
 
@@ -350,7 +373,7 @@ With that file present, `backupUserState()` and `restoreUserState()` both return
 ## 12. License
 
 - **This project's own code** (`app/`, `scripts/`, `patches/`, `tools/`, `docs/`): **MIT**, see [LICENSE](LICENSE)
-- **Embedded upstream DSH** (`@deepseek-ai/dsh` and its dependencies, ~568 package directories): MIT, copyright upstream; **this project does not change its license**
+- **Embedded upstream DSH** (`@deepseek-ai/dsh` and its dependencies): MIT, copyright upstream; **this project does not change its license**
 - **Embedded Termux binaries**: their respective licenses, including **GPL** components (coreutils, bash, busybox). Shipping GPL binaries in an APK is distribution, so the corresponding source must be offered (the Termux build source, not upstream originals)
 
 `LICENSE` covers this project's own code only — **not** embedded third-party components and **not** third-party plugins.
@@ -361,14 +384,21 @@ With that file present, `backupUserState()` and `restoreUserState()` both return
 
 The full inventory and obligations are in [THIRD-PARTY.md](THIRD-PARTY.md); the notice text shipped inside the payload is `payload/THIRD-PARTY-NOTICES.md` (after install: `files/runtime/THIRD-PARTY-NOTICES.md`; the diagnostics page at `http://127.0.0.1:3097/` prints it too).
 
-**Plugins actually present in the APK payload** (source not in this repository):
+**Plugins verified in the 1.1.22 APK**
+
+| Plugin | Version | License | Notes |
+|---|---|---|---|
+| `dsh-web-mobile` | 3.0.5 | **MIT** | Mobile layout (author mexiaosh); MIT text ships with it |
+| `dsh-deephand-preview` | 0.3.7 | This project's own | Sidebar file preview and produced-files panel. **Source is not in this repository**; shipped as a prebuilt tgz under `app/assets/plugins/` |
+| `dsh-speech-sherpa` | 0.1.1 | This project's own | On-device speech recognition (sherpa-onnx + SenseVoiceSmall). Source is in `plugins/dsh-speech-sherpa/`; its `package.json` declares no `license` field |
+
+### Historical licensing note for 1.0.x
+
+> The following applies to earlier APKs. The 1.1.22 runtime did not contain a standalone `dsh-screen-operate` package.
 
 | Plugin | Version | License | Notes |
 |---|---|---|---|
 | `dsh-screen-operate` | 0.1.5 | **Not declared** | On-device screen reading and operation; a core capability of the app. No `license` field in `package.json`, no `LICENSE` in the package. Its 0.1.4 baseline came from the payload distributed by the upstream project and was never published as source |
-| `dsh-web-mobile` | 3.0.5 | **MIT** | Mobile layout (author mexiaosh); MIT text ships with it |
-| `dsh-deephand-preview` | 0.3.3 | This project's own | Sidebar file preview and produced-files panel. **Source is not in this repository**; shipped as a prebuilt tgz under `app/assets/plugins/` |
-| `dsh-speech-sherpa` | 0.1.1 | This project's own | On-device speech recognition (sherpa-onnx + SenseVoiceSmall). Source is in `plugins/dsh-speech-sherpa/`; its `package.json` declares no `license` field |
 
 **On the license of `dsh-screen-operate`**: this repository handles it the **same way upstream does** — upstream's `THIRD-PARTY.md` / `README.md` also mark it as "not declared — awaiting the author's confirmation", and this fork **carries over that wording and treatment verbatim**, making no stronger licensing claim.
 

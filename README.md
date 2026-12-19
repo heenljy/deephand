@@ -1,5 +1,5 @@
 [English](README.en.md) | 中文
-# DSH for Android
+# deephand · DSH for Android
 
 把官方 [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)（下称 DSH）移植并封装成**独立 Android 应用**。
 
@@ -7,15 +7,30 @@
 
 装一个 APK 就能用：不需要 Termux、不需要 proot、不需要 root、不需要电脑。
 
-> **状态**：可用。已在 Android 17 设备上验证（页面加载、会话、图片上传、插件加载、文件读写、截屏与点按）。
-> **代价**：`targetSdk` 只能是 28，因此**无法上架 Google Play**。原因见 [docs/PITFALLS.md](docs/PITFALLS.md)。
+[下载 APK](https://github.com/heenljy/dsh-android/releases) · [产品截图](#screens) · [旧版迁移](migration/README.md) · [反馈问题](https://github.com/heenljy/dsh-android/issues)
 
-| 版本（取自 `VERSION`） | |
-|---|---|
-| 本项目 | **1.0.24**（`versionCode` 10024） |
-| 内嵌 DSH | **0.2.1-rc.2** |
-| `versionName` | `1.0.24+dsh.0.2.1-rc.2` |
-| 构建产物 | `DSH-Android-v1.0.24-dsh0.2.1-rc.2.apk`（约 234 MB，解压后运行时约 600 MB） |
+> **旧版用户请先保留原应用。** 如果包名是 `com.dsh.android`，安装 `com.deephand.app` 后两个应用可以共存，旧数据不会自动转入。请按[迁移指南](migration/README.md)导入并核对数据。同包名、同签名的用户可直接覆盖升级。
+
+## deephand 1.1.22 更新
+
+- 重新设计了黑白主题、输入框、侧栏和设置。可在「设置 → 通用设置」选择浅色、深色或跟随系统。
+- 从侧栏进入插件和自动化任务。输入框下方可查看轮次、Token 消耗和上下文用量。
+- 新会话支持保留未发送的草稿。启动时会将确认只有初始化记录的旧空会话移入本地回收目录，应用内暂无恢复入口。
+- 在「设置 → 应用更新」检查新版本。遇到启动问题时，连续点按启动页鲸鱼五次可进入诊断控制台。
+- 「通用设置」顶部并排预览三种外观。字号可直接选择，正文、代码和终端字体可在「更多字体设置」中单独调整。
+- 工作模式的文件面板按当前会话列出读取和写入的文件。修复会话删除失败、切换模式时鲸鱼跳动和主题切换时按钮闪烁。
+
+| Android 发行版 | 1.1.22（10122） |
+| --- | --- |
+| 内嵌 DSH | 0.3.0-rc.3 |
+| 安装包 | `DSH-Android-v1.1.22-deephand.apk`（ARM64，约 206 MB） |
+| 仓库构建基线 | 1.0.27，见第 8 节 |
+
+安装包 SHA-256
+
+```text
+8aa1a7f0b445c0f29e71450437f67845903fa759a08a0029d6f483c64815d0dd
+```
 
 ---
 
@@ -34,11 +49,11 @@
 
 | 层 | 谁做的 | 在本项目里的形态 |
 |---|---|---|
-| DSH 本体（agent、会话、工具、Web UI） | 上游 DeepSeek，MIT | 原样内嵌，不改其产品功能 |
+| DSH 本体 | 上游 DeepSeek，MIT | 1.1.22 对移动端组件和会话持久化做了适配 |
 | Node / bash / coreutils 等运行时 | Termux 构建，各自许可 | 原样内嵌 |
 | Android 移植与封装（基础） | **[yhm080315-sudo/dsh-android](https://github.com/yhm080315-sudo/dsh-android)**，MIT | 14 个 Java 类、`docs/PITFALLS.md`、`docs/SHIZUKU.md`、`THIRD-PARTY.md`，本仓库逐字沿用 |
 | **本 fork 的新增与改动** | **本仓库维护者** | 见下方「与上游的关系」 |
-| 手机端界面布局、识屏操作等插件 | 第三方或本项目，见第 13 节 | 随载荷分发，源码不在本仓库 |
+| 手机端插件 | 第三方或本项目 | 发行版清单见第 13 节 |
 
 > 本项目**不重新实现** DSH 的 agent、会话管理或工具系统，也不把这些上游能力算作本项目的贡献。
 
@@ -49,9 +64,9 @@
 - **上游**：最初的 DSH-for-Android 打包方案，14 个 Java 类与 `docs/PITFALLS.md`、`docs/SHIZUKU.md`、`THIRD-PARTY.md` 均来自上游，本仓库**逐字沿用**
 - **本 fork 新增**：`SplashView`（启动动画）、`SessionFilesBridge`（会话文件面板）、`WebContract`（页面契约）、`app/assets/ui-default.js` / `ui-default.css`（移动端 UI 改造）、启动动画字体与图片、`dsh-deephand-preview` 插件、sherpa-onnx 语音运行时与 `dsh-speech-sherpa` 插件
 - **本 fork 修改**：`MainActivity`（+35 KB）、`NodeServer`（+3 KB）、`patches/apply-payload-patches.sh`（+3.5 KB）、`scripts/build-app.sh`
-- **版本对照**：本仓库 `VERSION` 为 **1.0.24 / 内嵌 DSH 0.2.1-rc.2**；上游已发布到 **v1.0.26 / DSH 0.2.2-rc.5**，即本 fork 基于较早的上游版本
+- **版本对照**：Android 移植方案源自 v1.0.24，仓库 `VERSION` 为 1.0.27，1.1.22 发行包的内核已更新至 DSH 0.3.0-rc.3。
 
-**版本策略（不追上游）**
+**历史版本策略（以下仅指 1.0.x 分支）**
 
 本项目基于上游 DSH Android **v1.0.24** 开发。为保持当前 Android 运行环境及移植方案的稳定性，**暂不主动同步上游后续版本**。必要的安全修复和兼容性修复将根据实际情况选择性引入。
 
@@ -76,21 +91,21 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 | 模式 | 面向 | 带上什么 |
 |---|---|---|
-| **Chat（对话模式）** | 日常聊天、问答 | 聊天、联网搜索、长期记忆 |
+| **Chat（对话模式）** | 日常聊天、问答 | 对话，按配置使用搜索和可选记忆插件 |
 | **Work（工作模式）** | 写代码、改文件、跑命令 | 启用 Shell、文件操作等工作工具 |
 
 **要解决的问题**：普通聊天时意外触发了命令行或文件改动。
 
 实现上分两层：
 
-- **会话目录分离**：Chat 模式的会话落在 `~/.dsh-chat`，工作模式的会话落在用户选定的工作区目录（`NodeServer.java`），两者不共享目录
-- **界面层按模式显隐**：只有「工作模式且状态稳定」时才显示文件夹按钮与工作区胶囊；对话模式下隐藏（`app/assets/ui-default.js`）。模式切换时站点会先渲染一版旧数据，所以加了一个 350 ms 的稳定窗口，避免控件闪动
+- **会话目录分离**：对话使用专用的 `.dsh-chat` 目录，工作模式使用选定的工作区。
+- **界面按模式切换**：新建工作会话时先选目录，发送消息后再从右上角打开文件面板。
 
 ### 2.2 长期记忆系统（可选接入，独立项目）
 
 记忆引擎是**[独立项目 tan-memory](https://github.com/heenljy/tan-memory)**，**不内置于本 App**，也**不随 APK 分发**。
 
-- 以**插件**形式装入：把它的 tgz 放进 `/sdcard/DSH/plugins/`，重启应用即接入
+- 以**插件**形式装入：把它的 tgz 放进 `/sdcard/deephand/plugins/`，重启应用即接入
 - 接入后与 DSH 原有能力结合：记忆通过系统提示进入上下文，检索走 `memory_search` / `memory_recall` 等工具，管理页在 `/memory`
 - 与模式分离配合使用：Chat 模式下长期记忆价值最大，Work 模式下则以代码与文件上下文为主
 - 界面层已为它预留了记忆面板的挂载点（`/memory?embed=1`）；**没装插件时这个面板不存在**
@@ -101,12 +116,12 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 - **UI 改造**：`app/assets/ui-default.js` / `ui-default.css` 对上游 Web UI 做移动端改造——安全区适配、模式感知的控件显隐、侧栏与头部布局、预览面板返回键跟随真实头高
 - **Android 适配**：WebView 承载、`<input type=file>` 接系统选择器、产出文件「用其他应用打开」、解包后执行（targetSdk 28 的由来）、bionic 运行时替换
-- **启动动画**：原生 `SplashView` 像素鲸鱼 + 解包进度 + 连接状态；控制台配色与背景图可改（`/sdcard/DSH/launcher/theme.conf`）
-- **本地语音能力**：`SpeechBridge` + sherpa-onnx + SenseVoiceSmall，本机识别，不联网、不产生调用费
+- **启动动画**：原生 `SplashView` 展示粒子鲸鱼与启动进度，连续点按鲸鱼五次打开诊断控制台。
+- **本地语音能力**：`SpeechBridge` + sherpa-onnx + SenseVoiceSmall，首次下载模型后可在本机识别。
 
 ### 2.4 角色卡功能（后续更新）
 
-**规划中，尚未包含在 1.0.24 里。** 本节预留给后续版本，当前发布的 APK 不具备该功能。
+**规划中，尚未包含在 1.1.22 里。** 本节预留给后续版本，当前发布的 APK 不具备该功能。
 
 ### 2.5 移植与运行时（本项目的基础工作）
 
@@ -114,24 +129,25 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 - 启动时解包到私有目录并以子进程运行 `dsh web`；升级时用「改名挪走」而非原地删除，避免 `EACCES` 卡死
 - 设备控制（截屏/点按/滑动/输入/OCR）、诊断口、可选自更新见后续章节
 - `patches/` 维护十余处针对 bionic 与 Android 沙箱的负载补丁；`scripts/check-tag.sh` 做发布前机械校验
+<a id="screens"></a>
 
 ## 3. 产品截图
 
-启动时的原生控制台（解包与连接进度）：
+<p align="center">
+  <a href="docs/images/01-splash.jpg"><img src="docs/images/01-splash.jpg" width="31%" alt="深色启动页"></a>
+  <a href="docs/images/04-home-chat-mode.jpg"><img src="docs/images/04-home-chat-mode.jpg" width="31%" alt="深色对话模式首页"></a>
+  <a href="docs/images/03-home-work-mode.jpg"><img src="docs/images/03-home-work-mode.jpg" width="31%" alt="浅色工作模式首页，可选择工作目录"></a>
+  <br>
+  <sub>启动页 · 对话模式 · 工作模式</sub>
+</p>
 
-![启动控制台](docs/images/01-splash.jpg)
-
-侧栏：会话、插件、自动化任务、工作区：
-
-![侧栏](docs/images/02-sidebar.jpg)
-
-首页（工作模式）：
-
-![首页-工作模式](docs/images/03-home-work-mode.jpg)
-
-首页（对话模式）：
-
-![首页-对话模式](docs/images/04-home-chat-mode.jpg)
+<p align="center">
+  <a href="docs/images/02-sidebar.jpg"><img src="docs/images/02-sidebar.jpg" width="31%" alt="侧栏中的工作区、插件和自动化任务"></a>
+  <a href="docs/images/05-conversation.jpg"><img src="docs/images/05-conversation.jpg" width="31%" alt="会话底部的轮次、Token 消耗和上下文用量"></a>
+  <a href="docs/images/06-appearance.jpg"><img src="docs/images/06-appearance.jpg" width="31%" alt="通用设置中的主题、语言和字号选择"></a>
+  <br>
+  <sub>侧栏与工作区 · 会话与用量 · 通用设置</sub>
+</p>
 
 ---
 
@@ -170,11 +186,13 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
    dsh/node_modules/<第三方插件>    见第 13 节
 ```
 
-**启动流程**：解包负载 → 建立 profile 的 `node_modules` 视图 → 侧载 `/sdcard/DSH/plugins/*.tgz` → 拉起 `dsh web` → 轮询页面直到客户端插件图注入完成 → 挂上 WebView。
+**启动流程**：解包负载 → 建立 profile 的 `node_modules` 视图 → 侧载 `/sdcard/deephand/plugins/*.tgz` → 拉起 `dsh web` → 轮询页面直到客户端插件图注入完成 → 挂上 WebView。
 
 ---
 
 ## 5. Android 设备控制能力
+
+> 以下是 Android 宿主的可用通道。1.1.22 未检出旧版 `dsh-screen-operate` 包，系统授权不代表模型已具备对应工具。普通聊天无需开启这些权限。
 
 `screencap` / `input` 这类命令普通应用调不到。`DeviceShell` **按操作类型**选后端，而不是全局一条通道：
 
@@ -198,11 +216,20 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 从 Releases 下载 APK 直接安装（需允许「安装未知来源应用」）。
 
-- 首次启动会解包运行时，约 6 秒
+- 首次启动等待运行时解压，按提示登录 DeepSeek 或配置 API Key。模型调用需联网，费用以服务商为准。
 - 数据放在应用私有目录：`files/home/.dsh/`（会话、附件、凭据）与 `files/runtime/`（运行时）
-- 升级安装不丢数据；**装过官方 APK 的机器无法用自建 APK 覆盖**（签名不同，需先卸载，会清空数据）
-- 插件放在 `/sdcard/DSH/plugins/*.tgz`，重启应用即装入
-- 启动控制台外观：编辑 `/sdcard/DSH/launcher/theme.conf`，下次启动生效（见 [docs/APPEARANCE.md](docs/APPEARANCE.md)）
+- 同包名同签名可覆盖升级。更换包名请先看[迁移指南](migration/README.md)。签名不同时请先备份，卸载会清除私有数据。
+- 插件放在 `/sdcard/deephand/plugins/*.tgz`，重启应用即装入
+- 启动控制台外观：编辑 `/sdcard/deephand/launcher/theme.conf`，下次启动生效（见 [docs/APPEARANCE.md](docs/APPEARANCE.md)）
+
+| 模式 | 适合做什么 | 示例 |
+| --- | --- | --- |
+| 对话 | 问答、写作、翻译 | 帮我把这段话改成一封简短的邮件 |
+| 工作 | 在所选目录读取资料、编辑文件、执行命令 | 先列出这个目录里的文档，再把要点整理成一份 Markdown |
+
+工作模式下，建议先选「仅可查看」，需要改文件时再切换到「工作区内修改」。请谨慎使用完全权限。对话右上角的文件夹可查看本次工作涉及的文件。
+
+使用共享存储前请阅读第 11 节的凭据镜像说明。
 
 ---
 
@@ -210,18 +237,20 @@ MIT 要求保留原版权声明：`LICENSE` 中的 `Copyright (c) 2026 DSH for A
 
 DSH 的插件机制原样可用。两条入口：
 
-1. **侧载**：把 npm tarball 丢进 `/sdcard/DSH/plugins/`，重启应用
+1. **侧载**：把 npm tarball 丢进 `/sdcard/deephand/plugins/`，重启应用
 2. **第三方插件市场**：App 内「插件」页，走上游的插件机制
 
 插件装在 `files/home/.dsh/profiles/web/node_modules`（**真目录**，位于用户数据区）；运行时包用符号链接挂进去，所以替换运行时不影响已装插件。
 
-**关于记忆能力**：记忆系统（[tan-memory](https://github.com/heenljy/tan-memory)，原 `dsh-memory`）是**与本 App 分离的独立项目**，不属于 App 内置功能，也不随 APK 分发。需要时按它自己的说明打成一个 tgz 放进 `/sdcard/DSH/plugins/` 即可接入。
+**关于记忆能力**：记忆系统（[tan-memory](https://github.com/heenljy/tan-memory)，原 `dsh-memory`）是**与本 App 分离的独立项目**，不属于 App 内置功能，也不随 APK 分发。需要时按它自己的说明打成一个 tgz 放进 `/sdcard/deephand/plugins/` 即可接入。
 
 装任何插件前请先确认它的许可——**部分插件禁止商用或不许再分发**。
 
 ---
 
 ## 8. 开发环境与构建
+
+> **仓库源码基线为 1.0.27。** 下面的构建步骤与第 9 节测试记录保留自原移植方案。仓库尚未同步 1.1.22 的全部源码，不能用这些命令直接复现本次 APK。
 
 **前置**
 
@@ -248,7 +277,7 @@ bash scripts/check-tag.sh              # 发布前机械校验
 - 签名：`scripts/build-app.sh` 首次运行生成 `keystore.jks` 与密码文件，**仓库不提交**（`.gitignore` 已排除）；丢了就无法覆盖升级
 - `app/libs/*.jar`、`app/jni/lib/` 是 `fetch-sherpa.sh` 解出的预编译依赖，同样不提交
 
-> ⚠️ **构建可复现性的已知缺口**：`install-dsh.sh` 只安装 `@deepseek-ai/dsh`，**不会**安装载荷里实际存在的两个第三方插件（`dsh-screen-operate`、`dsh-web-mobile`，见第 13 节）。按当前脚本构建出的载荷不含这两个插件，需要自行把它们装入 `bionic-dsh/node_modules` 才能与已发布 APK 对齐。版本与来源见第 13 节。
+> **旧版构建缺口**：`install-dsh.sh` 未安装旧版所用的 `dsh-screen-operate` 和 `dsh-web-mobile`。旧构建需要另外准备这些依赖。1.1.22 的清单见第 13 节。
 
 ---
 
@@ -309,20 +338,25 @@ Android 10+ 的 W^X 禁止应用执行自己写出来的文件，而本方案正
 |---|---|
 | 无 iOS | iOS 不允许 fork/exec，方案前提不成立 |
 | 无法上架 Play | 见 targetSdk 28 |
-| APK 很大 | 约 234 MB（内嵌整个 Node 运行时，解压后约 600 MB） |
-| 原生模块 | 任何依赖预编译 `.node` 的 npm 包都没有 Android 版本 |
-| 首次启动慢 | 解包约 6 秒（一次性） |
+| 安装体积 | 约 206 MB，首次解压需要额外空间 |
+| 原生模块 | 桌面版 `.node` 模块可能需要为 Android 重新编译 |
+| 首次启动 | 解压时间取决于设备性能 |
 | 只在单台设备验证 | 目前仅在 Android 17 设备上跑通 |
-| 构建不可完全复现 | 见第 8 节的缺口：两个第三方插件不由脚本安装 |
+| 构建不可完全复现 | 源码版本和依赖差异见第 8 节 |
 | 补丁是持续成本 | 上游改动相关代码后需重新适配 |
 
 ---
 
 ## 11. 安全与隐私
 
+- **文件访问**　浏览共享存储可能需要「所有文件访问权限」。这项权限覆盖范围较大，请只选择需要处理的工作目录。
+- **麦克风**　使用语音输入时按需授权。本地识别首次使用需下载模型。
+- **联网**　运行环境在手机上，发送给模型的消息及任务所需的文件内容可能传给所选服务商。此版本移除了内置的会话日志上传和产品统计组件。
+- **迁移备份**　导出的数据可能包含登录凭据和 API Key。请勿将备份上传到 Issues 或公开仓库。
+
 **凭据镜像（重要）**
 
-应用会把三个文件镜像到共享存储 `/sdcard/DSH/.dsh-state/`，为的是卸载重装后不必重填：
+应用会把三个文件镜像到共享存储 `/sdcard/deephand/.dsh-state/`，为的是卸载重装后不必重填：
 
 - `.credentials.yaml`（API Key）
 - `profiles/web/cordis.patch.yml`
@@ -333,10 +367,10 @@ Android 10+ 的 W^X 禁止应用执行自己写出来的文件，而本方案正
 **关闭方式**（镜像每次启动都会重建，只删目录没用）：
 
 ```bash
-mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
+mkdir -p /sdcard/deephand/.dsh-state && touch /sdcard/deephand/.dsh-state/NO-BACKUP
 ```
 
-有该文件时 `backupUserState()` / `restoreUserState()` 都会直接 return，既不镜像也不恢复；代价是重装后需重填 API Key。删掉该文件即恢复。
+有该文件时 `backupUserState()` / `restoreUserState()` 都会直接 return，既不镜像也不恢复；代价是重装后需重填 API Key。删掉该文件即恢复。 该标记不会清除已有副本。请单独检查共享目录和旧版 `/sdcard/DSH/.dsh-state/` 中的历史文件。
 
 **其它**
 
@@ -350,7 +384,7 @@ mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
 ## 12. 开源许可
 
 - **本项目的自有代码**（`app/`、`scripts/`、`patches/`、`tools/`、`docs/`）：**MIT**，见 [LICENSE](LICENSE)
-- **内嵌的上游 DSH**（`@deepseek-ai/dsh` 及其依赖，约 568 个包目录）：MIT，版权归上游，**本项目不改变其许可**
+- **内嵌的上游 DSH**（`@deepseek-ai/dsh` 及其依赖）：MIT，版权归上游，**本项目不改变其许可**
 - **内嵌的 Termux 二进制**：各自许可，含 **GPL** 组件（coreutils、bash、busybox）；把 GPL 二进制打进 APK 属于分发，需提供对应源码（Termux 构建版本，不是上游原始版本）
 
 `LICENSE` 只覆盖本项目自有代码，**不覆盖**内嵌的第三方组件与第三方插件。
@@ -361,14 +395,21 @@ mkdir -p /sdcard/DSH/.dsh-state && touch /sdcard/DSH/.dsh-state/NO-BACKUP
 
 完整清单与义务见 [THIRD-PARTY.md](THIRD-PARTY.md)；随载荷进包的全文声明在 `payload/THIRD-PARTY-NOTICES.md`（装好后位于 `files/runtime/THIRD-PARTY-NOTICES.md`，诊断页 `http://127.0.0.1:3097/` 也会打印）。
 
-**APK 载荷里实际包含的插件**（源码不在本仓库）：
+**1.1.22 安装包中的插件**
+
+| 插件 | 版本 | 许可 | 说明 |
+|---|---|---|---|
+| `dsh-web-mobile` | 3.0.5 | **MIT** | 手机端界面布局（作者 mexiaosh）。MIT 全文随包 |
+| `dsh-deephand-preview` | 0.3.7 | 本项目自有 | 侧栏文件预览与会话产出文件面板。**源码不在本仓库**，以预打包 tgz 形式放在 `app/assets/plugins/` |
+| `dsh-speech-sherpa` | 0.1.1 | 本项目自有 | 本机语音识别（sherpa-onnx + SenseVoiceSmall）。源码在 `plugins/dsh-speech-sherpa/`，其 `package.json` 未声明 `license` 字段 |
+
+### 1.0.x 历史许可说明
+
+> 下文记录早期 APK 的分发情况。1.1.22 运行时未检出独立的 `dsh-screen-operate` 包。
 
 | 插件 | 版本 | 许可 | 说明 |
 |---|---|---|---|
 | `dsh-screen-operate` | 0.1.5 | **未声明** | 本机识屏与操作，App 的核心功能之一。`package.json` 无 `license` 字段，包内无 `LICENSE`。0.1.4 基线来自上游分发的 APK 载荷，从未以源码形式公开 |
-| `dsh-web-mobile` | 3.0.5 | **MIT** | 手机端界面布局（作者 mexiaosh）。MIT 全文随包 |
-| `dsh-deephand-preview` | 0.3.3 | 本项目自有 | 侧栏文件预览与会话产出文件面板。**源码不在本仓库**，以预打包 tgz 形式放在 `app/assets/plugins/` |
-| `dsh-speech-sherpa` | 0.1.1 | 本项目自有 | 本机语音识别（sherpa-onnx + SenseVoiceSmall）。源码在 `plugins/dsh-speech-sherpa/`，其 `package.json` 未声明 `license` 字段 |
 
 **关于 `dsh-screen-operate` 的许可**：本仓库对它的处理**与上游一致**——上游的 `THIRD-PARTY.md` / `README.md` 同样把它标注为「未声明 —— 许可待作者确认」，本 fork **原样沿用该表述与处理方式**，未做任何更强的许可主张。
 
