@@ -37,10 +37,7 @@ final class WebContract {
 
     /** Require restored host state, not merely the transient welcome shell. */
     static String clientReadyJs() {
-        return "(function(){try{return !document.querySelector('[data-dsh-boot]')"
-                + "&&!!window.__dshUiTweak&&typeof window.__dshUiState==='function'"
-                + "&&typeof window.__dshStartupReady==='function'&&window.__dshStartupReady()"
-                + "&&!!document.getElementById('root')&&document.getElementById('root').childElementCount>0?1:0}catch(e){return 0}})()";
+        return "(function(){try{return window.__dshUiTweak?.startupReady?.()?1:0}catch(e){return 0}})()";
     }
 
     /** 诊断用：把启动遮罩数量拼进探测表达式。 */

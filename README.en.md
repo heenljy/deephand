@@ -23,7 +23,7 @@ Install one APK and it works: no Termux, no proot, no root, no computer.
 | --- | --- |
 | Bundled DSH | 0.3.0-rc.3 |
 | APK | `DSH-Android-v1.1.22-deephand.apk` (ARM64, about 206 MB) |
-| Repository build baseline | 1.0.27, see section 8 |
+| Repository build baseline | 1.1.22, see section 8 |
 
 APK SHA-256
 
@@ -63,7 +63,7 @@ This project is a **fork of [yhm080315-sudo/dsh-android](https://github.com/yhm0
 - **Upstream**: the original DSH-for-Android packaging work. Its 14 Java classes and `docs/PITFALLS.md`, `docs/SHIZUKU.md`, `THIRD-PARTY.md` are upstream's and are **carried over verbatim** here
 - **Added by this fork**: `SplashView` (launch animation), `SessionFilesBridge` (session file panel), `WebContract` (page contract), `app/assets/ui-default.js` / `ui-default.css` (mobile UI rework), splash fonts and artwork, the `dsh-deephand-preview` plugin, and the sherpa-onnx speech runtime plus the `dsh-speech-sherpa` plugin
 - **Modified by this fork**: `MainActivity` (+35 KB), `NodeServer` (+3 KB), `patches/apply-payload-patches.sh` (+3.5 KB), `scripts/build-app.sh`
-- **Versions**: Android port based on v1.0.24, repository `VERSION` 1.0.27, release 1.1.22 with DSH 0.3.0-rc.3.
+- **Versions**: Android port based on v1.0.24, repository `VERSION` 1.1.22, release 1.1.22 with DSH 0.3.0-rc.3.
 
 **Version policy for the historical 1.0.x branch**
 
@@ -242,36 +242,16 @@ Check any plugin's license before installing — **some forbid commercial use or
 
 ## 8. Development and build
 
-> **The repository build baseline is 1.0.27.** These steps and the tests in section 9 document the original port. The repository lacks the complete 1.1.22 sources, so these commands cannot reproduce the release APK.
-
-**Prerequisites**
-
-- A Linux build machine (x86_64 / aarch64)
-- JDK 21
-- `android-sdk/build-tools/29.0.3` (`aapt2` / `zipalign` / `apksigner`)
-- **D8** (`r8.jar` from the R8 distribution; dx cannot compile Shizuku's invokedynamic)
-- Android platform jar (**API 30**)
-- Node.js (used by `install-dsh.sh`)
-- Termux bionic artifacts (runtime source; path given via `TERMUX_PREFIX`)
-
-**No Gradle**: the build is a hand-rolled `aapt2 → javac → D8 → zipalign → apksigner` pipeline.
+Build on Linux x86_64 (including WSL2 with a Linux filesystem). Install JDK 21, Python 3.10+, Node.js 24 with npm 11, Bash, GNU coreutils, tar, gzip, patch, zip and the Android SDK. Install platform 30 and build-tools 29.0.3 and 35.0.0 (D8). Allow access to the npm registry. Use the main branch for the 1.1.22 source update. The original release tag predates this commit.
 
 ```bash
-bash scripts/install-dsh.sh            # 1. fetch @deepseek-ai/dsh into bionic-dsh/
-bash scripts/fetch-sherpa.sh           # 2. fetch speech runtime (app/libs, app/jni/lib)
-bash patches/apply-payload-patches.sh  # 3. apply Android payload patches
-bash scripts/stage-bionic-assets.sh    # 4. stage the embedded runtime into app/asset-stage/
-bash scripts/build-app.sh              # 5. build the APK (generates keystore.jks on first run)
-bash scripts/check-tag.sh              # mechanical pre-release checks
+export ANDROID_HOME="$HOME/Android/Sdk"
+bash scripts/build-app.sh
 ```
 
-- One source of truth for versions: **`VERSION`** at the repo root (`APP_VERSION` / `APP_VERSION_CODE` / `DSH_VERSION`); scripts, manifest, APK name, and logs all read it
-- Signing: `scripts/build-app.sh` generates `keystore.jks` and its password file on first run; **neither is committed** (`.gitignore`), and losing them means no more in-place upgrades
-- `app/libs/*.jar` and `app/jni/lib/` are prebuilt dependencies extracted by `fetch-sherpa.sh`; also not committed
+The script checks SHA-256 hashes of bundled ARM64 dependencies (Node, OCR, JNI and Android libraries), installs DSH from kernel/package-lock.json with lifecycle scripts disabled, applies patches/deephand in a temporary directory and builds both plugins from plugins/. No previous APK, phone or Gradle project is required. See [third-party notices](deps/THIRD-PARTY-NOTICES.md).
 
-> **Historical build gap**: `install-dsh.sh` omitted `dsh-screen-operate` and `dsh-web-mobile` from the earlier build. Section 13 lists the plugins verified for 1.1.22.
-
----
+Output is `out/deephand-1.1.22.apk`. Each run creates a disposable test key, so it cannot update an official installation. To keep your own signing identity, set KEYSTORE to an existing keystore outside the repository, KS_ALIAS to its alias and KS_PASS to the shared key/store password via the environment. Never commit keys or passwords. Build timestamps and signatures vary.
 
 ## 9. Technical design and platform adaptation
 

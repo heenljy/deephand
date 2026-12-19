@@ -16,7 +16,6 @@ import android.view.ViewGroup;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -52,23 +51,14 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     /** Scroll container for the native launcher console. */
     private ScrollView consoleScroll;
     private TextView logView;
-    private TextView statusView;
-    private Button updateButton;
-    private Button probeButton;
-    private Button storageButton;
-    private Button rootButton;
-    /** Privilege routing line: one channel per capability, refreshed on resume. */
-    private TextView privilegeView;
-    /** Zero-install input channel row; tapping it opens the accessibility settings. */
-    private TextView a11yView;
-    /** Zero-install capture row; tapping it opens the system capture consent. */
-    private TextView projectionView;
+    private DiagnosticPanel diagnosticsPanel;
+    private boolean probeBusy;
+    private String serviceLabel = "正在启动本地服务";
+    private String serviceDetail = "正在准备运行环境";
     private String lastPrivilegeLine;
     private static final int SHIZUKU_REQUEST = 4201;
     /** MediaProjection consent dialog: its result carries the capture token. */
     private static final int REQUEST_PROJECTION = 4203;
-    private Button resumeButton;
-    private TextView logChip;
     /**
      * Console appearance (palette + optional background image), read from
      * shared storage at every launch so the look can be changed without
@@ -243,6 +233,11 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             return;
         }
         lastPageColor = color;
+        getSharedPreferences("deephand-ui",MODE_PRIVATE).edit().putBoolean("light",isLightColor(color)).apply();
+        if(splashView!=null && splashView.isShown()){
+            lastPageColor = 0;
+            return;
+        }
         boolean darkIcons = isLightColor(color);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -367,59 +362,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     }
 
     private void updatePrivilegeView() {
-        if (privilegeView != null) {
-            boolean ok = DeviceShell.isShizuku() || DeviceShell.isRoot()
-                    || DeviceShell.accessibilityOn();
-            // Two lines: what the input channel is, and the per-capability routing
-            // (`device: capture=... | input=... | shell=...`) the bug reports quote.
-            privilegeView.setText(getString(R.string.privilege_status, DeviceShell.label())
-                    + "\n" + DeviceShell.line());
-            privilegeView.setTextColor(ok ? theme.ok : theme.err);
-        }
-        updateRouteViews();
-    }
-
-    /** Refresh the accessibility / projection rows from their live state. */
-    private void updateRouteViews() {
-        if (a11yView != null) {
-            boolean on = DeviceShell.accessibilityOn();
-            a11yView.setText(getString(on ? R.string.accessibility_row_on
-                    : R.string.accessibility_row_off));
-            a11yView.setTextColor(on ? theme.ok : theme.warn);
-        }
-        if (projectionView != null) {
-            boolean on = DeviceShell.projectionOn();
-            if (on) {
-                String failure = ScreenProjection.error();
-                projectionView.setText(failure == null
-                        ? getString(R.string.projection_row_on)
-                        : getString(R.string.projection_row_on_failed, failure));
-            } else {
-                projectionView.setText(getString(R.string.projection_row_off));
-            }
-            projectionView.setTextColor(on ? theme.ok : theme.warn);
-        }
-    }
-
-    /** One clickable console row for a zero-install channel. */
-    private TextView routeRow() {
-        float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (14 * d);
-        TextView row = new TextView(this);
-        row.setTextSize(13f);
-        row.setTextColor(theme.warn);
-        row.setBackground(cardSurface(
-                theme.card,
-                theme.stroke,
-                14f,
-                theme.cardPressed));
-        row.setPadding(pad, pad, pad, pad);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setMinHeight(dp(88));
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setText("…");
-        return row;
+        if (diagnosticsPanel != null) diagnosticsPanel.routes();
     }
 
     /**
@@ -436,8 +379,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                     + getString(R.string.accessibility_service_label) + "」并打开。");
         } catch (Throwable t) {
             logLine("无障碍：打不开系统设置（" + t + "），手动走 设置 → 无障碍 → 已安装的应用。");
-            statusView.setText("手动开：设置 → 无障碍 → 已安装的应用 → "
-                    + getString(R.string.accessibility_service_label));
+            android.widget.Toast.makeText(this, "手动开：设置 → 无障碍 → 已安装的应用 → "
+                    + getString(R.string.accessibility_service_label), android.widget.Toast.LENGTH_LONG).show();
         }
     }
 
@@ -547,67 +490,17 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         }
     }
 
-    /**
-     * Fetch the newest APK from the build machine and raise the system installer.
-     * Android still requires the user's confirmation tap; everything else is
-     * automatic, which is what makes iterating possible without a sideload cable.
-     */
+    private SelfUpdater updater;
+
     private void checkForUpdate() {
-        updateButton.setEnabled(false);
-        statusView.setText(getString(R.string.checking_for_updates));
-        nl();
-        final String prefix = "update";
-        logView.append("[" + prefix + "] feed: " + SelfUpdater.feedUrl(getFilesDir()) + "\n");
-        SelfUpdater.checkAndDownload(getFilesDir(), getCacheDir(), new SelfUpdater.Callback() {
-            @Override
-            public void onProgress(final String message) {
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        logView.append("[" + prefix + "] " + message + "\n");
-                    }
-                });
-            }
-
-            @Override
-            public void onReady(final File apk) {
-                pendingApk = apk;
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        updateButton.setEnabled(true);
-                        updateButton.setText(getString(R.string.install_update, apk.getName()));
-                        statusView.setText(getString(R.string.update_ready, apk.getName()));
-                        logView.append("[" + prefix + "] ready: " + apk.getAbsolutePath()
-                                + " (" + apk.length() + " bytes)\n");
-                        try {
-                            SelfUpdater.install(MainActivity.this, apk);
-                        } catch (Throwable t) {
-                            logView.append("[" + prefix + "] installer failed: " + t + "\n");
-                        }
-                    }
-                });
-            }
-
-            @Override
-            public void onFailed(final String reason) {
-                ui.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        updateButton.setEnabled(true);
-                        statusView.setText(getString(R.string.update_failed, reason));
-                        statusView.setTextColor(theme.err);
-                        logView.append("[" + prefix + "] failed: " + reason + "\n");
-                    }
-                });
-            }
-        });
+        if (updater != null) updater.settings(consolePinned || lastPageColor == 0
+                ? !SplashView.light(this) : !isLightColor(lastPageColor));
     }
 
     /** Mirror a line into the on-disk log the diagnostics page reads. */
     private void logLine(String line) {
         DiagnosticServer.appendLog(getFilesDir(), line);
-        android.util.Log.i("DSH", line);
+        android.util.Log.i("DSH", DiagnosticServer.redact(line));
     }
 
     private void nl() {
@@ -618,9 +511,11 @@ public class MainActivity extends Activity implements NodeServer.Listener {
      * Also re-shows the log panel: the WebView never attached on a failed boot.
      */
     private void runProbe() {
-        probeButton.setEnabled(false);
+        if (probeBusy) return;
+        probeBusy = true;
         showLog();
-        logView.append("\n=== runtime probe ===\n");
+        logView.append("\n=== 运行自检 ===\n");
+        diagnosticsPanel.showLogs("运行自检");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -641,9 +536,11 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        probeButton.setEnabled(true);
-                        logView.append(text);
-                        statusView.setText(getString(R.string.self_check_finished));
+                        if (destroyed) return;
+                        probeBusy = false;
+                        diagnosticsPanel.probing(false);
+                        logView.append(DiagnosticServer.redact(text));
+                        diagnosticsPanel.scrollToLatest();
                     }
                 });
             }
@@ -670,326 +567,57 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         logView.append(sb.toString());
     }
 
-    // ---- palette ------------------------------------------------------------
-    // The defaults live in LauncherTheme now, and every one of them can be
-    // overridden from /sdcard/DSH/launcher/theme.conf -- this screen is the one
-    // users stare at while the runtime unpacks, and it used to be the only part
-    // of the app whose colours could not be changed without a rebuild.
-
-    private static android.graphics.drawable.GradientDrawable plate(int color, float radius) {
-        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(radius);
-        return d;
+    private int dp(float n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
     }
 
-    private static android.graphics.drawable.GradientDrawable outlined(int color, int stroke, float radius) {
-        android.graphics.drawable.GradientDrawable d = plate(color, radius);
-        d.setStroke(2, stroke);
-        return d;
+    private void setServiceStatus(String title, String hint) {
+        serviceLabel = title;
+        serviceDetail = hint;
+        if (diagnosticsPanel != null) diagnosticsPanel.setService(title, hint);
     }
 
-    /**
-     * iOS 26-ish "liquid glass" surface: a translucent body, a top sheen and a
-     * bright rim, all sharing one large corner radius.
-     *
-     * Android cannot backdrop-blur the content behind a view (RenderEffect needs
-     * API 31, and this app targets 28), so the frosted look is approximated with
-     * layers: a translucent body showing the photo through, a white-to-transparent
-     * vertical gradient standing in for the specular highlight, and a thin bright
-     * stroke for the rim light. Stacked and rounded together, the three read as one
-     * piece of glass rather than three rectangles.
-     */
-    /**
-     * One piece of iOS-26-style glass, painted directly.
-     *
-     * A stack of GradientDrawables could not express what makes the material read
-     * as glass: the sheen has to be concentrated in the top half (a full-height
-     * gradient just looks washed out), the rim has to be bright at the top and fade
-     * towards the bottom, and there is a faint inner shading along the lower edge.
-     * Those are stop positions and per-edge alphas, so this paints them by hand.
-     */
-    private static final class GlassDrawable extends android.graphics.drawable.Drawable {
-        private final android.graphics.Paint body = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint sheen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint shade = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint rim = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final float radius;
-        private final float rimWidth;
-        private final int bodyColor;
-        private final boolean pressed;
-
-        GlassDrawable(int bodyColor, float radius, float rimWidth, boolean pressed) {
-            // Pressing lifts the whole surface, not just its highlights: the body
-            // gains white as well, which is what makes it read as "lit up".
-            this.bodyColor = pressed ? brighter(bodyColor) : bodyColor;
-            this.radius = radius;
-            this.rimWidth = rimWidth;
-            this.pressed = pressed;
-            body.setStyle(android.graphics.Paint.Style.FILL);
-            sheen.setStyle(android.graphics.Paint.Style.FILL);
-            shade.setStyle(android.graphics.Paint.Style.FILL);
-            rim.setStyle(android.graphics.Paint.Style.STROKE);
-            rim.setStrokeWidth(rimWidth);
-        }
-
-        /** Add ~14% white to a colour, keeping its alpha. */
-        private static int brighter(int color) {
-            int a = (color >>> 24) & 0xFF;
-            int r = Math.min(255, (int) (((color >> 16) & 0xFF) * 0.86f + 255 * 0.14f));
-            int g = Math.min(255, (int) (((color >> 8) & 0xFF) * 0.86f + 255 * 0.14f));
-            int b = Math.min(255, (int) ((color & 0xFF) * 0.86f + 255 * 0.14f));
-            return (a << 24) | (r << 16) | (g << 8) | b;
-        }
-
-        @Override
-        public void draw(android.graphics.Canvas canvas) {
-            android.graphics.RectF r = new android.graphics.RectF(
-                    rimWidth / 2f, rimWidth / 2f,
-                    getBounds().width() - rimWidth / 2f, getBounds().height() - rimWidth / 2f);
-            canvas.save();
-            canvas.translate(getBounds().left, getBounds().top);
-
-            // 1) the body: translucent, so the photo shows through
-            body.setColor(bodyColor);
-            canvas.drawRoundRect(r, radius, radius, body);
-
-            // 2) specular sheen: concentrated in the top 45%, fading out fast
-            sheen.setShader(new android.graphics.LinearGradient(
-                    0, r.top, 0, r.bottom,
-                    new int[]{pressed ? 0x5CFFFFFF : 0x3DFFFFFF, 0x14FFFFFF, 0x08FFFFFF, 0x00FFFFFF},
-                    new float[]{0f, 0.32f, 0.62f, 1f},
-                    android.graphics.Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(r, radius, radius, sheen);
-            sheen.setShader(null);
-
-            // 3) faint inner shading along the lower edge, like real glass
-            shade.setShader(new android.graphics.LinearGradient(
-                    0, r.top + r.height() * 0.55f, 0, r.bottom,
-                    new int[]{0x00000000, 0x14000000},
-                    null, android.graphics.Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(r, radius, radius, shade);
-            shade.setShader(null);
-
-            // 4) rim light: brighter at the top, dimmer at the bottom
-            rim.setShader(new android.graphics.LinearGradient(
-                    0, r.top, 0, r.bottom,
-                    new int[]{pressed ? 0xA6FFFFFF : 0x73FFFFFF, 0x2EFFFFFF},
-                    null, android.graphics.Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(r, radius, radius, rim);
-            rim.setShader(null);
-
-            canvas.restore();
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-        }
-
-        @Override
-        public void setColorFilter(android.graphics.ColorFilter filter) {
-        }
-
-        @Override
-        public int getOpacity() {
-            return android.graphics.PixelFormat.TRANSLUCENT;
-        }
+    private void serviceReady(String url) {
+        int port = url == null ? -1 : android.net.Uri.parse(url).getPort();
+        setServiceStatus("本地服务已就绪", "127.0.0.1" + (port > 0 ? ":" + port : "") + "   ·   令牌已隐藏");
     }
 
-    /** Glass that brightens under the finger, like the real material. */
-    private android.graphics.drawable.Drawable glassSurface(int bodyColor, float radiusDp) {
-        float d = getResources().getDisplayMetrics().density;
-        float r = radiusDp * d;
-        float rimW = Math.max(1f, d);
-        final GlassDrawable normal = new GlassDrawable(bodyColor, r, rimW, false);
-        final GlassDrawable down = new GlassDrawable(bodyColor, r, rimW, true);
-        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, down);
-        states.addState(new int[]{}, normal);
-        return states;
-    }
-
-    /**
-     * Flat card matching the Web UI: solid surface, one-pixel border, 16dp radius.
-     * Replaces the old rim-lit glass, which read as a different app bolted on.
-     */
-    private android.graphics.drawable.Drawable cardSurface(
-            int fill, int stroke, float radiusDp, Integer pressedFill) {
-        float d = getResources().getDisplayMetrics().density;
-        int strokeW = Math.max(1, Math.round(d));
-        android.graphics.drawable.GradientDrawable normal =
-                new android.graphics.drawable.GradientDrawable();
-        normal.setColor(fill);
-        normal.setCornerRadius(radiusDp * d);
-        normal.setStroke(strokeW, stroke);
-        if (pressedFill == null) {
-            return normal;
-        }
-        android.graphics.drawable.GradientDrawable pressed =
-                new android.graphics.drawable.GradientDrawable();
-        pressed.setColor(pressedFill);
-        pressed.setCornerRadius(radiusDp * d);
-        pressed.setStroke(strokeW, stroke);
-        android.graphics.drawable.StateListDrawable states =
-                new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        states.addState(new int[]{}, normal);
-        return states;
-    }
-
-    /** Mix one colour toward another; 0 keeps {@code from}, 1 returns {@code to}. */
-    static int mix(int from, int to, float t) {
-        int a = Math.round(android.graphics.Color.alpha(from) * (1 - t)
-                + android.graphics.Color.alpha(to) * t);
-        int r = Math.round(android.graphics.Color.red(from) * (1 - t)
-                + android.graphics.Color.red(to) * t);
-        int g = Math.round(android.graphics.Color.green(from) * (1 - t)
-                + android.graphics.Color.green(to) * t);
-        int b = Math.round(android.graphics.Color.blue(from) * (1 - t)
-                + android.graphics.Color.blue(to) * t);
-        return android.graphics.Color.argb(a, r, g, b);
-    }
-
-    /** Border that reads on both light and dark card fills. */
-    private int cardBorder(int fill) {
-        return isLightColor(fill)
-                ? mix(fill, 0xFF000000, 0.16f)
-                : mix(fill, 0xFFFFFFFF, 0.14f);
-    }
-
-    /** Capsule radius for buttons: half the height, like the iOS 26 control shapes. */
-    private float capsuleRadius() {
-        return 23f;
-    }
-
-    private Button action(String label, boolean primary) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(primary ? 15f : 13f);
-        b.setTextColor(primary ? 0xFFFFFFFF : theme.text);
-        b.setTypeface(android.graphics.Typeface.DEFAULT, primary
-                ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-        // The main action owns the accent. Secondary tools use a quieter surface.
-        int fill = primary ? theme.primary : theme.cardPressed;
-        b.setBackground(cardSurface(
-                fill,
-                primary ? mix(theme.primary, 0xFFFFFFFF, 0.16f) : theme.stroke,
-                14f,
-                primary ? mix(theme.primary, 0xFF000000, 0.12f)
-                        : mix(theme.cardPressed, 0xFFFFFFFF, 0.05f)));
-        b.setPadding(dp(10), 0, dp(10), 0);
-        b.setElevation(0f);
-        b.setShadowLayer(0f, 0f, 0f, 0);
-        b.setSingleLine(false);
-        b.setMaxLines(2);
-        float h = (primary ? 54 : 52) * getResources().getDisplayMetrics().density;
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, (int) h);
-        lp.bottomMargin = dp(10);
-        b.setLayoutParams(lp);
-        return b;
-    }
-
-    private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    /** Quiet section label used to establish hierarchy without another card. */
-    private TextView sectionLabel(int labelId) {
-        TextView label = new TextView(this);
-        label.setText(labelId);
-        label.setTextSize(12f);
-        label.setTextColor(theme.dim);
-        label.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        lp.bottomMargin = dp(8);
-        label.setLayoutParams(lp);
-        return label;
-    }
-
-    /**
-     * Put related controls in a two-column row. On unusually narrow displays the
-     * same controls stack vertically, so labels never have to be truncated.
-     */
-    private void addPair(LinearLayout parent, View left, View right, int minHeightDp) {
-        float widthDp = getResources().getDisplayMetrics().widthPixels
-                / getResources().getDisplayMetrics().density;
-        LinearLayout row = new LinearLayout(this);
-        boolean twoColumns = widthDp >= 360f;
-        row.setOrientation(twoColumns ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        row.setBaselineAligned(false);
-        View[] children = new View[]{left, right};
-        for (int i = 0; i < children.length; i++) {
-            View child = children[i];
-            child.setMinimumHeight(dp(minHeightDp));
-            LinearLayout.LayoutParams lp;
-            if (twoColumns) {
-                lp = new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (i == 0) lp.rightMargin = dp(5);
-                else lp.leftMargin = dp(5);
-            } else {
-                lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (i == 0) lp.bottomMargin = dp(10);
-            }
-            child.setLayoutParams(lp);
-            row.addView(child);
-        }
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.bottomMargin = dp(10);
-        parent.addView(row, rowLp);
-        row.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-            @Override
-            public void onLayoutChange(View view, int l, int t, int r, int b,
-                    int oldL, int oldT, int oldR, int oldB) {
-                if (r - l <= 0 || r - l == oldR - oldL) return;
-                LinearLayout group = (LinearLayout) view;
-                boolean columns = r - l >= dp(320);
-                int orientation = columns ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
-                if (group.getOrientation() == orientation) return;
-                group.setOrientation(orientation);
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                            columns ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, columns ? 1f : 0f);
-                    if (columns) {
-                        if (i == 0) params.rightMargin = dp(5);
-                        else params.leftMargin = dp(5);
-                    } else if (i == 0) params.bottomMargin = dp(10);
-                    group.getChildAt(i).setLayoutParams(params);
-                }
-            }
-        });
+    private void channelOptions() {
+        int style = SplashView.light(this) ? android.R.style.Theme_Material_Light_Dialog_Alert
+                : android.R.style.Theme_Material_Dialog_Alert;
+        new android.app.AlertDialog.Builder(this, style)
+                .setTitle("权限通道")
+                .setMessage(DeviceShell.line() + "\n\n" + DeviceShell.hint())
+                .setNegativeButton("取消", null)
+                .setPositiveButton("请求 Shizuku / root", (dialog, which) -> {
+                    logLine(DeviceShell.requestShizukuPermission(SHIZUKU_REQUEST));
+                    new Thread(() -> {
+                        DeviceShell.refresh(true);
+                        runOnUiThread(() -> { if (!destroyed) reportPrivilege(false); });
+                    }, "dsh-privilege").start();
+                }).show();
     }
 
     private void setConsoleVisibility(int visibility) {
-        /*
-         * WebView 是后加的、叠在控制台上面：只显示控制台还不够，
-         * 触摸会被 Web 吃掉（按钮点不动）。显示控制台时同时把 Web 藏起来。
-         */
-        if (visibility == View.VISIBLE && webAttached && web != null) {
-            web.setVisibility(View.GONE);
+        if (visibility == View.VISIBLE) {
+            if (webAttached && web != null) web.setVisibility(View.GONE);
+            if (diagnosticsPanel == null || diagnosticsPanel.light != SplashView.light(this)) {
+                if (diagnosticsPanel != null) diagnosticsPanel.dismissPage();
+                logPanel.removeAllViews();
+                diagnosticsPanel = new DiagnosticPanel(this, logView, this::showWeb, this::channelOptions,
+                        this::openAccessibilitySettings, this::requestProjection, this::pickBackground,
+                        () -> { requestStorageAccess(); reportStorageAccess(); }, this::runProbe, this::checkForUpdate);
+                logPanel.addView(diagnosticsPanel, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            diagnosticsPanel.setService(serviceLabel, serviceDetail);
+            diagnosticsPanel.routes();
+            diagnosticsPanel.probing(probeBusy);
+            updateResumeButton();
+            applySystemBarAppearance();
+            veilView.setBackgroundColor(diagnosticsPanel.paper);
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(diagnosticsPanel.paper));
         }
-        if (consoleScroll != null) {
-            consoleScroll.setVisibility(visibility);
-        } else if (logPanel != null) {
-            logPanel.setVisibility(visibility);
-        }
-    }
-
-    /** Rebuild the console with the current theme, keeping the log text. */
-    private View buildUiAgain() {
-        CharSequence kept = logView == null ? "" : logView.getText();
-        buildUi();
-        if (logView != null && kept.length() > 0) {
-            logView.setText(kept);
-        }
-        return root;
+        if (consoleScroll != null) consoleScroll.setVisibility(visibility);
     }
 
     /** 判断颜色是不是浅色（用来决定系统栏图标用深色还是浅色）。 */
@@ -1002,7 +630,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
 
     private void buildUi() {
         getWindow().setBackgroundDrawable(
-                new android.graphics.drawable.ColorDrawable(theme.bg));
+                new android.graphics.drawable.ColorDrawable(SplashView.light(this) ? 0xffffffff : 0xff111111));
         if (Build.VERSION.SDK_INT >= 21) {
             // 全屏：系统栏透明，内容铺到栏下面；控件安全区由 Web 的 CSS 变量负责
             getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
@@ -1020,227 +648,16 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         // 允许用电脑 Chrome 的 chrome://inspect 连上来，实时改页面样式/布局。
         android.webkit.WebView.setWebContentsDebuggingEnabled(true);
         float d = getResources().getDisplayMetrics().density;
-        int pad = (int) (20 * d);
-
-        /*
-         * Sits behind the console when a background image is configured, and
-         * stays empty otherwise. It is added first and kept invisible until the
-         * bitmap is actually in memory, so the flat palette shows first and the
-         * image fades in rather than the screen flashing empty.
-         */
-        veilView = new View(this);
-        veilView.setVisibility(View.GONE);
-        root.addView(veilView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         backgroundView = new ImageView(this);
         backgroundView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        // Re-add the veil so it sits ABOVE the image (FrameLayout stacks in
-        // insertion order, and the image was added after the veil above).
-        root.removeView(veilView);
-        root.addView(veilView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         backgroundView.setVisibility(View.GONE);
-        // Above the veil: FrameLayout stacks in insertion order, so add the image
-        // first and re-add the veil on top of it.
-        root.addView(backgroundView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
+        root.addView(backgroundView, -1, -1);
+        veilView = new View(this);
+        veilView.setVisibility(View.GONE);
+        root.addView(veilView, -1, -1);
+        logView = new TextView(this);
         logPanel = new LinearLayout(this);
         logPanel.setOrientation(LinearLayout.VERTICAL);
-        // No background here. This container holds the whole console, so an opaque
-        // fill covered most of the photo *and* was the blue block visible below the
-        // log card. The photo is the background; everything on top of it is glass.
-        logPanel.setBackgroundColor(0x00000000);
-        logPanel.setPadding(pad, pad, pad, pad);
-
-        TextView title = new TextView(this);
-        title.setText(theme.title);
-        title.setTextSize(26f);
-        title.setTextColor(theme.text);
-        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        logPanel.addView(title);
-
-        TextView version = new TextView(this);
-        try {
-            android.content.pm.PackageInfo info = getPackageManager()
-                    .getPackageInfo(getPackageName(), 0);
-            version.setText(getString(R.string.version, info.versionName));
-        } catch (Throwable t) {
-            version.setText(getString(R.string.version_unknown));
-        }
-        version.setTextSize(12f);
-        version.setTextColor(theme.dim);
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vlp.bottomMargin = dp(2);
-        logPanel.addView(version, vlp);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText(R.string.launcher_subtitle);
-        subtitle.setTextSize(13f);
-        subtitle.setTextColor(theme.dim);
-        LinearLayout.LayoutParams subtitleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subtitleLp.bottomMargin = dp(18);
-        logPanel.addView(subtitle, subtitleLp);
-
-        logPanel.addView(sectionLabel(R.string.runtime_status_section));
-
-        statusView = new TextView(this);
-        statusView.setTextSize(13f);
-        statusView.setTextColor(theme.warn);
-        statusView.setBackground(cardSurface(theme.card, theme.stroke, 14f, null));
-        int sp = (int) (12 * d);
-        statusView.setPadding(sp, sp, sp, sp);
-        statusView.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        statusView.setMinHeight(dp(96));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.bottomMargin = dp(10);
-        statusView.setText(getString(R.string.starting_runtime));
-        logPanel.addView(statusView, slp);
-
-        privilegeView = new TextView(this);
-        privilegeView.setTextSize(13f);
-        privilegeView.setTextColor(theme.warn);
-        privilegeView.setBackground(cardSurface(theme.card, theme.stroke, 14f, null));
-        privilegeView.setPadding(sp, sp, sp, sp);
-        privilegeView.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        privilegeView.setMinHeight(dp(96));
-        privilegeView.setText(getString(R.string.privilege_status, DeviceShell.label())
-                + "\n" + DeviceShell.hint());
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.bottomMargin = dp(10);
-        logPanel.addView(privilegeView, plp);
-
-        logPanel.addView(sectionLabel(R.string.device_access_section));
-
-        // The two zero-install channels. Each row *is* the button: one tap takes
-        // the user to the exact system screen that turns it on, because the app
-        // cannot grant either of them itself.
-        a11yView = routeRow();
-        a11yView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openAccessibilitySettings();
-            }
-        });
-        projectionView = routeRow();
-        projectionView.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                requestProjection();
-            }
-        });
-        addPair(logPanel, a11yView, projectionView, 88);
-
-        resumeButton = action(getString(R.string.back_to_app), true);
-        resumeButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showWeb();
-            }
-        });
-        logPanel.addView(resumeButton);
-        updateResumeButton();
-
-        logPanel.addView(sectionLabel(R.string.tools_section));
-
-        Button bgButton = action(getString(R.string.change_background), false);
-        bgButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickBackground();
-            }
-        });
-        rootButton = action(getString(R.string.privilege_channel_button), false);
-        rootButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                logLine(DeviceShell.requestShizukuPermission(SHIZUKU_REQUEST));
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        // Re-probe off the UI thread: a root grant can block on a dialog.
-                        DeviceShell.refresh(true);
-                        runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                reportPrivilege(false);
-                            }
-                        });
-                    }
-                }, "dsh-privilege").start();
-            }
-        });
-        addPair(logPanel, bgButton, rootButton, 52);
-
-        storageButton = action(getString(R.string.grant_file_access), false);
-        storageButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                requestStorageAccess();
-                reportStorageAccess();
-            }
-        });
-        probeButton = action(getString(R.string.run_self_check), false);
-        probeButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runProbe();
-            }
-        });
-        addPair(logPanel, storageButton, probeButton, 52);
-
-        updateButton = action(getString(R.string.check_for_updates), false);
-        updateButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                checkForUpdate();
-            }
-        });
-        Button copy = action(getString(R.string.copy_log), false);
-        copy.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                        getSystemService(CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("dsh log", logView.getText()));
-                statusView.setText(getString(R.string.log_copied));
-            }
-        });
-        addPair(logPanel, updateButton, copy, 52);
-
-        TextView logLabel = new TextView(this);
-        logLabel.setText(getString(R.string.run_log));
-        logLabel.setTextSize(12f);
-        logLabel.setTextColor(theme.dim);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = dp(6);
-        llp.bottomMargin = dp(8);
-        logPanel.addView(logLabel, llp);
-
-        logView = new TextView(this);
-        logView.setTextSize(11f);
-        logView.setTextColor(theme.log);
-        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logView.setLineSpacing(0f, 1.15f);
-        logView.setTextIsSelectable(true);
-        logView.setBackground(cardSurface(theme.card, theme.stroke, 14f, null));
-        logView.setPadding(sp, sp, sp, sp);
-        logView.setMovementMethod(new ScrollingMovementMethod());
-        ScrollView logCard = new ScrollView(this);
-        // Transparent wrapper: the glass is painted by logView inside it. Leaving the
-        // old opaque card here is what kept the log a dark block while every other
-        // surface had already turned to glass.
-        logCard.setBackgroundColor(0x00000000);
-        logCard.setClipToPadding(false);
-        logCard.addView(logView);
-        logPanel.addView(logCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(190)));
 
         /*
          * Cap the content width. Everything here is in dp, so the console already
@@ -1256,7 +673,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         panelLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         consoleScroll = new ScrollView(this);
         consoleScroll.setFillViewport(false);
-        consoleScroll.setClipToPadding(false);
+        consoleScroll.setClipToPadding(true);
         consoleScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         consoleScroll.addView(logPanel, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1288,7 +705,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         root.requestApplyInsets();
 
         // 启动页盖在控制台之上：正常启动只看到鲸鱼 + 进度条，
-        // 连点 6 下或启动失败（10 秒倒计时）才露出下面的控制台。
+        // 连点 5 下或启动失败（10 秒倒计时）才露出下面的控制台。
         splashView = new SplashView(this);
         splashView.setOnSecretRequest(new SplashView.OnSecretRequest() {
             @Override
@@ -1306,55 +723,11 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         root.addView(splashView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-
-        // a chip that brings the log back while the UI is on screen
-        logChip = new TextView(this);
-        logChip.setText(getString(R.string.console));
-        logChip.setTextSize(11f);
-        logChip.setAlpha(0.75f);
-        logChip.setTextColor(theme.text);
-        logChip.setBackground(plate(alpha(theme.card), 20f));
-        int cp = (int) (14 * d);
-        logChip.setPadding(cp, (int) (8 * d), cp, (int) (8 * d));
-        logChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                /*
-                 * The only way back to the console.
-                 *
-                 * Gesture navigation does fire back, and the back key is handled
-                 * above, but an invisible gesture is not a discoverable exit: this
-                 * chip floats over the GUI and says what it does. The log panel it
-                 * used to toggle lives inside the console anyway.
-                 */
-                detachWeb();
-            }
-        });
-        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        /* Bottom-left, small: anything at the top or the right sits on top of the
-         * GUI's own controls (send button, header actions). */
-        chipLp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
-        chipLp.bottomMargin = (int) (14 * d);
-        chipLp.leftMargin = (int) (12 * d);
-        /*
-         * No console chip. It overlapped the GUI's own controls wherever it was put
-         * (top-right sits on the header, bottom-left sits on the composer), and a
-         * control that covers the thing you are working in costs more than it gives.
-         * The back gesture already returns to the console -- see dispatchKeyEvent.
-         */
-        logChip.setVisibility(View.GONE);
-
         setContentView(root);
-    }
-
-    /**
-     * Card/panel fills, at the opacity the theme asks for. With a background
-     * image in play the console turns into glass over it; with none the panels
-     * stay fully opaque, which is exactly the flat console of before.
-     */
-    private int alpha(int color) {
-        return LauncherTheme.withOpacity(color, theme.panelOpacity());
+        if (diagnostics) {
+            splashView.setVisibility(View.GONE);
+            showLog();
+        }
     }
 
     /**
@@ -1405,15 +778,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                         });
                         backgroundView.setColorFilter(
                                 new android.graphics.ColorMatrixColorFilter(cm));
-                        // Top-heavy veil: enough contrast for the title and status at
-                        // the top, almost nothing by the time the log reaches the
-                        // bottom, so the photo stays bright where it can be seen.
-                        android.graphics.drawable.GradientDrawable veil =
-                                new android.graphics.drawable.GradientDrawable(
-                                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                                        new int[]{0x8C000000, 0x3D000000, 0x0F000000});
-                        veilView.setBackground(veil);
-                        veilView.setAlpha(Math.max(0f, Math.min(1f, theme.veil)));
+                        veilView.setBackgroundColor(SplashView.light(MainActivity.this) ? 0xffffffff : 0xff111111);
+                        veilView.setAlpha(.78f);
                         veilView.setVisibility(View.VISIBLE);
                         backgroundView.setVisibility(View.VISIBLE);
                         logLine("launcher theme: background applied "
@@ -1428,6 +794,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        if (updater == null) updater = new SelfUpdater(this);
+        updater.resume();
         applyBackgroundIfNeeded();
         // A grant may have landed while the app was in the background.
         reportPrivilege(false);
@@ -1835,8 +1203,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     }
 
     private void attachWeb(String url) {
+        serviceReady(url);
         if (diagnostics) {
-            statusView.setText(getString(R.string.diagnostic_runtime_ready, url));
             return;
         }
         if (webAttached) {
@@ -1879,7 +1247,29 @@ public class MainActivity extends Activity implements NodeServer.Listener {
              * cookies and its redirect back.
              */
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                android.net.Uri uri = request.getUrl();
+                if ("deephand".equals(uri.getScheme()) && ("storage-access".equals(uri.getHost())
+                        || "workspace-selected".equals(uri.getHost()))) {
+                    String current = NodeServer.currentUrl();
+                    if (request.isForMainFrame() && request.hasGesture() && current != null
+                            && view.getUrl() != null && guiPrefix(current).equals(guiPrefix(view.getUrl()))) {
+                        if ("storage-access".equals(uri.getHost())) requestStorageAccess();
+                        else SessionFilesBridge.rememberWorkspace(MainActivity.this, uri.getQueryParameter("path"));
+                    }
+                    return true;
+                }
+                return shouldOverrideUrlLoading(view, uri.toString());
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if ("deephand://app-updates".equals(url)) {
+                    String current = NodeServer.currentUrl();
+                    if (current != null && view.getUrl() != null && guiPrefix(current).equals(guiPrefix(view.getUrl())))
+                        checkForUpdate();
+                    return true;
+                }
                 if (url == null) {
                     return false;
                 }
@@ -1915,6 +1305,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             public void onPageFinished(WebView view, String url) {
                 if (destroyed || view != web || !url.equals(view.getUrl())) return;
                 applyUiTweak();
+                if (splashView!=null) splashView.setProgress(90);
                 armSplashDismiss();
             }
 
@@ -2081,7 +1472,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         } catch (Throwable t) {
             logLine("files bridge: " + t);
         }
-        web.setBackgroundColor(theme.bg);
+        web.setBackgroundColor(SplashView.light(this) ? 0xffffffff : 0xff111111);
         root.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         /*
@@ -2148,64 +1539,30 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         webAttachedAt = System.currentTimeMillis();
         loadView(url, "attach");
         if (consolePinned) {
-            /*
-             * 用户是主动进控制台的：Web 就绪也不要把人拽走，
-             * 交给「进入工作区」按钮决定。
-             */
+            // Keep diagnostics visible until the user returns.
             web.setVisibility(View.GONE);
             setConsoleVisibility(View.VISIBLE);
         } else {
             setConsoleVisibility(View.GONE);
         }
         updateResumeButton();
-        if (logChip != null) {
-            logChip.setVisibility(View.GONE);   // 控制台只保留启动页 6 连点 / 失败倒计时入口
-        }
     }
 
-    /**
-     * 「进入工作区」按钮状态：Web 就绪才可点，否则显示「工作区启动中…」并置灰。
-     * 控制台是用户主动打开的页面，不自动跳转，由这个按钮决定何时进工作区。
-     */
     private void updateResumeButton() {
-        if (resumeButton == null) {
-            return;
-        }
-        resumeButton.setVisibility(View.VISIBLE);
-        resumeButton.setEnabled(webAttached);
-        resumeButton.setText(webAttached
-                ? getString(R.string.back_to_app)
-                : getString(R.string.enter_workspace_starting));
-        resumeButton.setAlpha(webAttached ? 1f : 0.55f);
+        if (diagnosticsPanel != null) diagnosticsPanel.available(webAttached && web != null);
     }
 
     private void showLog() {
         consolePinned = true;
-        if (webAttached) {
-            web.setVisibility(View.GONE);
-        }
-        if (logChip != null) {
-            logChip.setVisibility(View.GONE);
-        }
         setConsoleVisibility(View.VISIBLE);
-        if (resumeButton != null && webAttached) {
-            resumeButton.setVisibility(View.VISIBLE);
-        }
     }
 
     private void showWeb() {
+        if (!webAttached || web == null) return;
         consolePinned = false;
         setConsoleVisibility(View.GONE);
-        // 启动页继续盖着，等 Web 首帧真正就绪再收（onPageFinished → armSplashDismiss）
-        if (splashView != null) {
-            splashView.bringToFront();
-        }
-        if (webAttached) {
-            web.setVisibility(View.VISIBLE);
-        }
-        if (logChip != null) {
-            logChip.setVisibility(View.GONE);
-        }
+        web.setVisibility(View.VISIBLE);
+        syncStatusBarFromPage();
     }
 
     /**
@@ -2423,7 +1780,12 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                                                     || splashView == null || splashView.getVisibility() != View.VISIBLE) return;
                                             if ("1".equals(ready)) {
                                                 logLine("splash: restored session committed; dismissing at=" + stamp());
-                                                splashView.setVisibility(View.GONE);
+                                                splashView.ready(new Runnable(){
+                                                    public void run(){
+                                                        if(destroyed || target!=web || generation!=documentGeneration)return;
+                                                        splashView.setVisibility(View.GONE);
+                                                    }
+                                                });
                                             } else {
                                                 ui.postDelayed(poll[0], 200);
                                             }
@@ -2449,7 +1811,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             @Override
             public void run() {
                 if (splashView != null) {
-                    splashView.setProgress(percent);
+                    splashView.setProgress(Math.round(percent*.68f));
                 }
             }
         });
@@ -2468,12 +1830,7 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                     // "HTML did not preload …/client.js" instead of the console.
                     requestViewLoad(url, "service log");
                 }
-                logView.append(line + "\n");
-                int scroll = logView.getLayout() == null ? 0
-                        : logView.getLayout().getLineTop(logView.getLineCount()) - logView.getHeight();
-                if (scroll > 0) {
-                    logView.scrollTo(0, scroll);
-                }
+                logView.append(DiagnosticServer.redact(line) + "\n");
             }
         });
     }
@@ -2482,14 +1839,13 @@ public class MainActivity extends Activity implements NodeServer.Listener {
     public void onReady(final String url, String token) {
         pendingUrl = url;
         if (splashView != null) {
-            splashView.setProgress(100);
-            splashView.setCaption("正在连接界面…");
+            splashView.setProgress(74);
         }
         ui.post(new Runnable() {
             @Override
             public void run() {
-                statusView.setText(getString(R.string.runtime_ready, url));
-                statusView.setTextColor(theme.ok);
+                if (destroyed) return;
+                serviceReady(url);
                 // The service reports the endpoint on a worker thread; the view is
                 // this Activity's own business, so the load is driven from here.
                 requestViewLoad(url, "service ready");
@@ -2505,8 +1861,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
                 if (splashView != null) {
                     splashView.fail();
                 }
-                statusView.setText(getString(R.string.runtime_exited, code));
-                statusView.setTextColor(theme.err);
+                if (destroyed) return;
+                setServiceStatus("本地服务已停止", "退出码 " + code);
                 showLog();
             }
         });
@@ -2607,7 +1963,8 @@ public class MainActivity extends Activity implements NodeServer.Listener {
             // Re-read and repaint: the change is visible without restarting.
             theme = LauncherTheme.load(this);
             logLine("launcher theme: " + theme.describe());
-            setContentView(buildUiAgain());
+            backgroundAttempts = 0;
+            applyBackgroundIfNeeded();
         } catch (Throwable t) {
             logLine("background failed: " + t);
         } finally {
@@ -2818,6 +2175,10 @@ public class MainActivity extends Activity implements NodeServer.Listener {
 
     @Override
     public void onBackPressed() {
+        if (consolePinned && webAttached && web != null && web.getVisibility() != View.VISIBLE) {
+            showWeb();
+            return;
+        }
         if (web != null && web.getVisibility() == View.VISIBLE) {
             if (imeBottomPx > 0) {
                 android.view.inputmethod.InputMethodManager input =
@@ -2888,14 +2249,20 @@ public class MainActivity extends Activity implements NodeServer.Listener {
         if (logPanel != null) {
             setConsoleVisibility(android.view.View.VISIBLE);
         }
-        if (logChip != null) {
-            logChip.setVisibility(android.view.View.GONE);
-        }
         logLine("left the GUI; the console is showing (press back again to exit)");
     }
 
     @Override
+    protected void onPause() {
+        if (updater != null) updater.pause();
+        if (splashView!=null&&!splashView.isShown()) syncStatusBarFromPage();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (diagnosticsPanel != null) diagnosticsPanel.dismissPage();
+        if (updater != null) updater.destroy();
         destroyed = true;
         pageLoadGeneration++;
         documentGeneration++;

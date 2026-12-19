@@ -1,13 +1,7 @@
 package com.dsh.android;
 
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Rect;
-import android.graphics.Typeface;
+import android.graphics.*;
 import android.graphics.drawable.Animatable2;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -17,101 +11,79 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 
-/**
- * 启动页：鲸鱼动图 + 像素进度条 + 百分比 + 一行小字。
- *
- * 几何全部按 1080 宽的设计稿写死，运行时按 getWidth()/1080 等比缩放，
- * 这样任何分辨率下比例都一致（设计稿见 docs/splash-design.md）。
- *
- * 交互：
- *  - 连点 6 下（2 秒内）→ 回调打开诊断控制台
- *  - fail() 后显示「启动失败，N 秒后进入诊断页」，倒计时结束同样回调
- */
+/** The startup overlay shares the home animation and follows the last visible app theme. */
 public class SplashView extends View {
-
-    /** 打开控制台的请求（6 连点或失败倒计时结束）。 */
-    public interface OnSecretRequest {
-        void onOpenConsole();
-    }
-
-    // ---- 设计稿常量（1080×2376 @3x）----
-    private static final float DESIGN_W = 1080f;
-    private static final float WHALE_X = 181.4f, WHALE_Y = 526.6f, WHALE_SIZE = 801.1f;
-    private static final float PCT_SIZE = 58f, PCT_RIGHT = 864f, PCT_BASELINE = 1218f;
-    private static final float BAR_X = 217f, BAR_Y = 1251f, BAR_CELL_W = 24f,
-            BAR_CELL_H = 47f, BAR_GAP = 3f;
-    private static final int BAR_CELLS = 24;
-    private static final float CAP_SIZE = 30f, CAP_CENTER = 538f, CAP_BASELINE = 1355f;
-
-    private static final int COL_BG = 0xFF0B1220;
-    private static final int COL_FILL = 0xFFFFFFFF;
-    private static final int COL_TRACK = 0xFF263046;
-    private static final int COL_CAPTION = 0xFFB6B6B7;
-    private static final int COL_ERROR = 0xFFE5484D;
-
-    private static final String CAP_STARTING = "正在启动内置运行环境…";
-    private static final String CAP_CONNECTING = "正在连接界面…";
-
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Handler ui = new Handler(Looper.getMainLooper());
-
-    private Typeface pixelFont;
-    private Drawable whale;           // API 28+：AnimatedImageDrawable；以下：静态位图包一层
-
-    private volatile int percent;
-    private volatile String caption = CAP_STARTING;
+    public interface OnSecretRequest { void onOpenConsole(); }
+    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final Typeface bold=Typeface.create("sans-serif",Typeface.BOLD);
+    private final Typeface normal=Typeface.create("sans-serif",Typeface.NORMAL);
+    private final int ink, low, track;
+    private final Rect logoBounds=new Rect();
+    private long previewStart;
+    private final Paint invert;
+    private Drawable whale;
+    private volatile int percent=2;
+    private float displayed=2;
     private volatile boolean failed;
-    private volatile int countdown;
-
-    private OnSecretRequest secret;
-
+    private int countdown;
     private int taps;
     private long firstTapAt;
-    private static final int TAPS_REQUIRED = 6;
-    private static final long TAP_WINDOW_MS = 2000;
-
-    private final Runnable ticker = new Runnable() {
-        @Override
-        public void run() {
-            if (!isShown()) {
-                return;
-            }
-            invalidate();
-            ui.postDelayed(this, 40);
+    private OnSecretRequest secret;
+    private Runnable enter;
+    private final Runnable finish=new Runnable(){
+        public void run(){
+            if(enter==null || !isShown() || failed)return;
+            Runnable action=enter;
+            enter=null;
+            action.run();
         }
     };
 
+    static boolean light(Context context) {
+        int night = context.getResources().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return context.getSharedPreferences("deephand-ui",Context.MODE_PRIVATE)
+                .getBoolean("light",night!=android.content.res.Configuration.UI_MODE_NIGHT_YES);
+    }
+
     public SplashView(Context context) {
         super(context);
-        paint.setAntiAlias(false);   // 像素风：不要抗锯齿
-        setBackgroundColor(COL_BG);
+        boolean light=light(context);
+        setBackgroundColor(light?0xffffffff:0xff111111);
+        ink=light?0xff111111:0xfffafafa;
+        low=light?0xff666666:0xffb4b4b4;
+        track=light?0xffe8e8e8:0xff353535;
+        invert=light?new Paint():null;
+        if(light)invert.setColorFilter(new ColorMatrixColorFilter(new float[]{
+            -1,0,0,0,255, 0,-1,0,0,255, 0,0,-1,0,255, 0,0,0,1,0}));
         loadWhale(context);
-        loadFont(context);
+        if(whale!=null)whale.setCallback(this);
+        setContentDescription("deephand 正在启动");
     }
-
-    public void setOnSecretRequest(OnSecretRequest listener) {
-        this.secret = listener;
-    }
-
-    /** 解包进度 0–100（真实字节比）。 */
+    public void setOnSecretRequest(OnSecretRequest listener){secret=listener;}
+    // Progress follows extraction, the running service, the document and the committed UI.
     public void setProgress(int value) {
-        int v = Math.max(0, Math.min(100, value));
-        if (v != percent) {
-            percent = v;
-            // 到 100% 说明解包完成、正在起进程等页面，文案跟着切换
-            if (v >= 100 && !failed && CAP_STARTING.equals(caption)) {
-                caption = CAP_CONNECTING;
-            }
-            postInvalidateOnAnimation();
-        }
+        percent=Math.max(percent,Math.min(100,value));
+        postInvalidateOnAnimation();
     }
-
-    public void setCaption(String text) {
-        if (text != null && !text.equals(caption)) {
-            caption = text;
-            postInvalidateOnAnimation();
-        }
+    public void ready(Runnable action){
+        if(failed||enter!=null)return;
+        enter=action;
+        setProgress(100);
+        setContentDescription("启动完成");
+        ui.postDelayed(finish,360);
     }
+    // Replay is a separate overlay. It never starts or restarts the service.
+    public void preview(final Runnable close){
+        previewStart=SystemClock.uptimeMillis();
+        setContentDescription("启动动画预览，点按返回");
+        setOnClickListener(v->close.run());
+        ui.postDelayed(close,3600);
+        invalidate();
+    }
+    @Override protected boolean verifyDrawable(Drawable d){return d==whale||super.verifyDrawable(d);}
+    public int getPercent(){return percent;}
 
     /** 启动失败：停在启动页，倒计时结束后自动进诊断页。 */
     public void fail() {
@@ -173,132 +145,102 @@ public class SplashView extends View {
                     context.getResources(), R.drawable.whale_splash_static);
             if (bmp != null) {
                 whale = new android.graphics.drawable.BitmapDrawable(context.getResources(), bmp);
-                whale.setFilterBitmap(false);
+                whale.setFilterBitmap(true);
             }
         } catch (Throwable t) {
             android.util.Log.w("DSH-Splash", "static whale unavailable: " + t);
         }
     }
 
-    private void loadFont(Context context) {
-        try {
-            pixelFont = Typeface.createFromAsset(context.getAssets(), "fonts/cubic11_splash.ttf");
-        } catch (Throwable t) {
-            android.util.Log.w("DSH-Splash", "pixel font unavailable: " + t);
+
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        // If the app left the foreground while the first frame was being committed,
+        // resume the existing transition rather than requiring a manual tap.
+        if(visibility==VISIBLE && enter!=null && !failed && getVisibility()==VISIBLE){
+            ui.removeCallbacks(finish);
+            ui.post(finish);
         }
     }
-
-    // ------------------------------------------------------------ 绘制
-
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        syncAnimation();
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
+    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();syncAnimation();}
+    @Override protected void onDetachedFromWindow(){
         ui.removeCallbacksAndMessages(null);
-        if (whale instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) whale).stop();
+        if(whale instanceof android.graphics.drawable.Animatable)
+            ((android.graphics.drawable.Animatable)whale).stop();
         super.onDetachedFromWindow();
     }
-
-    @Override
-    protected void onVisibilityChanged(View changedView, int visibility) {
-        super.onVisibilityChanged(changedView, visibility);
+    @Override protected void onVisibilityChanged(View v,int visibility){
+        super.onVisibilityChanged(v,visibility);
         syncAnimation();
     }
-
-    private void syncAnimation() {
-        // View construction can dispatch visibility before fields are initialized.
-        if (ui == null) return;
-        ui.removeCallbacks(ticker);
-        boolean visible = isAttachedToWindow() && isShown();
-        if (whale instanceof android.graphics.drawable.Animatable) {
-            android.graphics.drawable.Animatable animation = (android.graphics.drawable.Animatable) whale;
-            if (visible) animation.start(); else animation.stop();
-        }
-        if (visible) ui.post(ticker);
+    private void syncAnimation(){
+        if(!(whale instanceof android.graphics.drawable.Animatable))return;
+        android.graphics.drawable.Animatable a=(android.graphics.drawable.Animatable)whale;
+        if(isAttachedToWindow()&&isShown())a.start();else a.stop();
     }
-
-    @Override
-    protected void onDraw(Canvas canvas) {
+    @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);
-        float s = getWidth() / DESIGN_W;
-        if (s <= 0) {
-            return;
-        }
-
-        // 鲸鱼
-        if (whale != null) {
-            int size = Math.round(WHALE_SIZE * s);
-            int left = Math.round(WHALE_X * s);
-            int top = Math.round(WHALE_Y * s);
-            whale.setBounds(left, top, left + size, top + size);
+        int w=getWidth(), h=getHeight();
+        if(w<1||h<1)return;
+        float d=getResources().getDisplayMetrics().density;
+        float mid=w/2f;
+        boolean landscape=w>h;
+        float scale=Math.min(d,Math.min(w/340f,h/620f));
+        float center=h*(landscape?.33f:.386f);
+        int size=Math.round(Math.min(w*.87f,h*(landscape?.64f:.40f)));
+        int l=(w-size)/2,t=Math.round(center-size*.5f);
+        logoBounds.set(l,t,l+size,t+size);
+        if(whale!=null){
+            whale.setBounds(logoBounds);
+            if(invert!=null)canvas.saveLayer(l,t,l+size,t+size,invert);
             whale.draw(canvas);
+            if(invert!=null)canvas.restore();
         }
-
-        // 进度条
+        float wordY=center+size*.32f+28*scale;
         paint.setStyle(Paint.Style.FILL);
-        float cellW = BAR_CELL_W * s;
-        float cellH = BAR_CELL_H * s;
-        float gap = BAR_GAP * s;
-        float barX = BAR_X * s;
-        float barY = BAR_Y * s;
-        int filled = Math.round(percent / 100f * BAR_CELLS);
-        for (int i = 0; i < BAR_CELLS; i++) {
-            paint.setColor(i < filled ? COL_FILL : COL_TRACK);
-            float x = barX + i * (cellW + gap);
-            canvas.drawRect(x, barY, x + cellW, barY + cellH, paint);
-        }
-
-        // 百分比（右端与进度条右端对齐）
-        paint.setTypeface(pixelFont);
-        paint.setTextSize(PCT_SIZE * s);
-        paint.setColor(COL_FILL);
-        String pct = percent + "%";
-        paint.setTextAlign(Paint.Align.RIGHT);
-        canvas.drawText(pct, PCT_RIGHT * s, PCT_BASELINE * s, paint);
-
-        // 小字：失败时红色并显示倒计时
-        paint.setTextSize(CAP_SIZE * s);
-        paint.setTextAlign(Paint.Align.LEFT);
-        String text = failed
-                ? ("启动失败，" + Math.max(0, countdown) + " 秒后进入诊断页")
-                : caption;
-        paint.setColor(failed ? COL_ERROR : COL_CAPTION);
-        float textW = paint.measureText(text);
-        canvas.drawText(text, CAP_CENTER * s - textW / 2f, CAP_BASELINE * s, paint);
-
-        if (failed) {
+        paint.setColor(ink);
+        paint.setTypeface(bold);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(32*scale);
+        paint.setLetterSpacing(-.048f);
+        canvas.drawText("deephand",mid,wordY-(paint.ascent()+paint.descent())*.5f,paint);
+        paint.setLetterSpacing(0);
+        paint.setTypeface(normal);
+        float width=Math.min(w*.52f,220*d),x=mid-width/2;
+        float y=Math.min(h*.82f,wordY+Math.min(142*d,h*.18f));
+        if(previewStart!=0){
+            displayed=Math.min(100f,(SystemClock.uptimeMillis()-previewStart)/32f);
+            if(displayed<100)postInvalidateOnAnimation();
+        }else if(Math.abs(percent-displayed)>.1f){
+            displayed+=(percent-displayed)*.16f;
+            postInvalidateOnAnimation();
+        }else displayed=percent;
+        int value=enter!=null?100:Math.round(displayed);
+        paint.setTextSize(12*scale);
+        paint.setColor(low);
+        if(failed){
+            canvas.drawText("启动失败 · "+Math.max(0,countdown)+" 秒后进入诊断页",mid,y,paint);
             return;
         }
+        paint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(previewStart!=0?"动画预览":enter!=null?"启动完成":percent>=72?"正在连接界面":"正在启动",x,y-12*scale,paint);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        canvas.drawText(value+"%",x+width,y-12*scale,paint);
+        float radius=2*scale;
+        paint.setColor(track);
+        canvas.drawRoundRect(x,y,x+width,y+2*radius,radius,radius,paint);
+        paint.setColor(ink);
+        canvas.drawRoundRect(x,y,x+Math.max(2*radius,width*value/100f),y+2*radius,radius,radius,paint);
     }
 
-    // ------------------------------------------------------------ 交互
-
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() != MotionEvent.ACTION_UP) {
-            return true;
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (taps == 0 || now - firstTapAt > TAP_WINDOW_MS) {
-            taps = 1;
-            firstTapAt = now;
-            return true;
-        }
-        taps++;
-        if (taps >= TAPS_REQUIRED) {
-            taps = 0;
-            android.util.Log.i("DSH-Splash", "secret tap: open console");
-            fireSecret();
-        }
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if(previewStart!=0)return super.onTouchEvent(event);
+        if(event.getAction()!=MotionEvent.ACTION_UP)return true;
+        if(!logoBounds.contains((int)event.getX(),(int)event.getY())){taps=0;return true;}
+        long now=SystemClock.elapsedRealtime();
+        if(taps==0||now-firstTapAt>2000){taps=0;firstTapAt=now;}
+        if(++taps>=5){taps=0;ui.removeCallbacks(finish);fireSecret();}
         return true;
     }
-
-    /** 无障碍/测试用：当前进度。 */
-    public int getPercent() {
-        return percent;
-    }
 }
+

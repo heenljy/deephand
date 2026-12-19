@@ -10,6 +10,8 @@
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- getUserMedia() in the WebView: without the runtime permission the
          capture request is denied before any prompt can appear. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

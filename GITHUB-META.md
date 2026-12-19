@@ -7,10 +7,7 @@
 ## 仓库简介（About 字段，建议 350 字符内）
 
 ```
-把 DeepSeek Harness 打包成独立 Android 应用：自带 Node 运行时，装个 APK 就能用。
-不需要 Termux、不需要 proot、不需要 root、不需要电脑。
-内含完整的 Android 平台适配踩坑记录（seccomp 杀 glibc、targetSdk 28 的由来、硬链接被拒……）。
-MIT 许可。
+deephand｜基于 DeepSeek Harness 的独立 Android AI 助手。自带 Node.js 运行时，支持日常对话、文件读写、自动化任务、插件扩展与本地语音输入，无需 Root 或 Termux，安装 APK 即可使用。
 ```
 
 **Topics**（最多 20 个）：
@@ -136,7 +133,7 @@ DSH_VERSION=0.2.1-rc.2       内嵌的 DeepSeek Harness 版本
 > 这些二进制来自 Termux 的构建，带发行方补丁，属于修改版本；
 > 因此「对应源码」指向 Termux 的构建源码，而不是上游原始版本。
 
-构建脚本见仓库 `scripts/`，全部二进制均为构建时下载，未提交进版本库。
+构建脚本见仓库 `scripts/`，1.1.22 运行依赖和校验清单见 deps/。
 ```
 
 **GPL 义务提醒**：分发含 GPL 二进制的 APK 属于分发行为，需要提供对应源码或书面要约。

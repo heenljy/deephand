@@ -35,3 +35,15 @@ keystore.jks
 .credentials.yaml
 *.local.*
 .local/
+
+!deps/*.tar.gz
+out/
+.env
+.env.*
+*.pass
+*.p12
+*.pfx
+*.pem
+*.key
+*.bak
+__pycache__/

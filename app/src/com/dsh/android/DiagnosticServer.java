@@ -125,7 +125,7 @@ final class DiagnosticServer {
         sb.append("time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(new Date())).append('\n');
         sb.append("running: ").append(NodeServer.isRunning()).append('\n');
-        sb.append("url: ").append(String.valueOf(NodeServer.currentUrl())).append('\n');
+        sb.append("url: ").append(redact(String.valueOf(NodeServer.currentUrl()))).append('\n');
         sb.append("diagPort: ").append(port).append('\n');
 
         File runtime = new File(filesDir, "runtime");
@@ -163,7 +163,7 @@ final class DiagnosticServer {
         }
 
         sb.append("\n=== recent log ===\n");
-        sb.append(tail(read(new File(filesDir, "dsh.log")), MAX_LOG_CHARS));
+        sb.append(tail(redact(read(new File(filesDir, "dsh.log"))), MAX_LOG_CHARS));
         return sb.toString();
     }
 
@@ -212,11 +212,19 @@ final class DiagnosticServer {
     }
 
     /** Keep a rolling on-disk copy so a crashed run can still be inspected. */
+    private static final java.util.regex.Pattern SECRET = java.util.regex.Pattern.compile(
+            "(?i)(\\b(?:token|access_token|refresh_token|id_token|api_key)\\b[\"']?\\s*[=:]\\s*[\"']?|\\bBearer\\s+)[^\\s&#\"']+");
+
+    static String redact(String line) {
+        return line == null ? "" : SECRET.matcher(line).replaceAll("$1[hidden]");
+    }
+
     static synchronized void appendLog(File filesDir, String line) {
+        // Private rotated startup banners are used by NodeServer.tokenFromLog to resume a running task.
         rotateLogOnce(filesDir);
         appendTo(new File(filesDir, "dsh.log"), line, MAX_LOG_CHARS);
         if (externalLog != null) {
-            appendTo(externalLog, line, 256 * 1024);
+            appendTo(externalLog, redact(line), 256 * 1024);
         }
     }
 

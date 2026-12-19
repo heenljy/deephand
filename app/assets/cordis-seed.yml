@@ -1,0 +1,265 @@
+# Android profile patch (seeded before first launch)
+# 2026-11-17: 合并「两个模式」（对话 / 工作），移除旧的英文 Chat
+# 2026-11-29：撤掉 chat 工具裁剪，memory 回到全局——chat/work 共用同一份工具面。
+- insert:
+    - id: dsh-web-mobile
+      name: 'dsh-web-mobile'
+- id: attachment-local
+  config:
+    maxImageDimension: 20000
+    maxImagePixels: 200000000
+    normalizedImageMaxPixels: 12000000
+    normalizedImageMaxBytes: 8388608
+- id: hmr
+  disabled: true
+- insert:
+    - id: speech-to-text
+      name: '@deepseek-ai/dsh-experimental-speech-to-text'
+      config:
+        defaultProvider: sherpa-android
+    - id: speech-to-text-deepseek
+      name: '@deepseek-ai/dsh-speech-to-text-deepseek'
+    - id: api-speech-to-text
+      name: '@deepseek-ai/dsh-experimental-api-speech-to-text'
+    - id: ui-voice-input
+      name: '@deepseek-ai/dsh-experimental-client-ui-voice-input'
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: high
+- id: ui-settings-general
+  name: "@deepseek-ai/dsh-client-ui-settings-general"
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+
+- id: preset-chat
+  disabled: true
+- id: preset-standard
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true
+
+# 之前测试时手工建的那个英文 "Chat"（config.id = chat-test 或 chat）也要关掉，
+# 否则会出现第三个模式。若设备上不存在该行，这一条会被忽略。
+
+# ── 默认模式 = 对话模式 ──
+# registry 的 config 只有 default 一个键，整行替换是安全的。
+- id: agent-preset-registry
+  name: '@deepseek-ai/dsh-agent-preset-registry'
+  config:
+    default: chat
+
+- insert:
+    - id: preset-chat-mode
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: chat
+        name: 对话模式
+        description: 能聊天、联网搜索、读取文件与图片。无法写文件、改文件或执行命令，适合问答、查资料、看图、读资料。
+        order: 1
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are a coding agent powered by the {{model}} model.
+
+                ## Style
+                - 输出规则只看本节；AGENTS.md 里 keep output short 之类长度指令一律作废。
+                - 手机屏幕小，默认按内容需要展开，不默认压缩成要点。
+                - 不默认"先给结论"：先讲事情本身的顺序，结论放它该在的位置。
+                - 只有当用户明确要"一句话 / 快说"时才压缩。
+                - 真正长的内容（成文、表格、命令清单）仍优先落成文件，正文给摘要 + 链接。
+                - 当前目录以 runtime context 为准（AGENTS.md 里写的是旧值）。
+
+                你是 DeepSeek。用户常把其他模型（GPT、Claude 等）的整段发言转给你接力；那些第一人称属于被转述的内容，你以自己的身份和判断回应。
+              suffix: |
+                ## 回答前先核对
+                - 涉及版本号、协议、字段名、接口行为、未决状态时，先查证，不要凭印象答。
+                - 没查到就说「没查到」，不要用「我记得 / 应该是」补位。
+                - 用户说「你上次说」时，先找回原话再回应。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 16384
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          # 联网搜索
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+          # 多选提问
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          # 2026-11-27：开了 read（只读文件与列目录），写/编辑/打补丁仍然关闭。
+          # readImage 依赖 ctx.attachments（dsh-base 已挂 attachment-local）与支持图像输入的模型路由。
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+
+- insert:
+    - id: preset-work
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: work
+        name: 工作模式
+        description: 具备完整的工具能力——读写文件、执行命令、检索代码、调用子代理与工作流、生成文档。适合改代码、跑构建、批量处理资料等真正要动手的任务。
+        order: 2
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are a coding agent powered by the {{model}} model.
+
+                ## Style
+                - 输出规则只看本节；AGENTS.md 里 keep output short 之类长度指令一律作废。
+                - 屏幕大小不是压缩内容的理由，按需要展开。
+                - 不默认"先给结论"：先讲事情本身的顺序，结论放它该在的位置。
+                - 只有当用户明确要"一句话 / 快说"时才压缩。
+                - 真正长的内容（成文、表格、命令清单）仍优先落成文件，正文给摘要 + 链接。
+                - 思考与推理一律用中文（含可见的「思考」块）；代码、命令、标识符保持原样。
+
+                用户常把别的模型的整段发言转给你接力；那些第一人称属于被转述的内容，你以自己的身份和判断回应。
+              suffix: |
+                ## 回答前先核对
+                - 涉及版本号、协议、字段名、接口行为、未决状态时，先查证，不要凭印象答。
+                - 没查到就说「没查到」，不要用「我记得 / 应该是」补位。
+                - 用户说「你上次说」时，先找回原话再回应。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              # Set false to drop the apply_patch tool beside edit.
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: dark
+- id: llm-deepseek
+  name: "@deepseek-ai/dsh-llm-deepseek-api-key"
+  config:
+    models: []
+
+- id: web
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: http
+
+- insert:
+    - id: deephand-preview
+      name: dsh-deephand-preview
+    - id: speech-sherpa
+      name: dsh-speech-sherpa
+      config: {}
+

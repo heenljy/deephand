@@ -24,7 +24,7 @@
 | --- | --- |
 | 内嵌 DSH | 0.3.0-rc.3 |
 | 安装包 | `DSH-Android-v1.1.22-deephand.apk`（ARM64，约 206 MB） |
-| 仓库构建基线 | 1.0.27，见第 8 节 |
+| 仓库构建基线 | 1.1.22，见第 8 节 |
 
 安装包 SHA-256
 
@@ -64,7 +64,7 @@
 - **上游**：最初的 DSH-for-Android 打包方案，14 个 Java 类与 `docs/PITFALLS.md`、`docs/SHIZUKU.md`、`THIRD-PARTY.md` 均来自上游，本仓库**逐字沿用**
 - **本 fork 新增**：`SplashView`（启动动画）、`SessionFilesBridge`（会话文件面板）、`WebContract`（页面契约）、`app/assets/ui-default.js` / `ui-default.css`（移动端 UI 改造）、启动动画字体与图片、`dsh-deephand-preview` 插件、sherpa-onnx 语音运行时与 `dsh-speech-sherpa` 插件
 - **本 fork 修改**：`MainActivity`（+35 KB）、`NodeServer`（+3 KB）、`patches/apply-payload-patches.sh`（+3.5 KB）、`scripts/build-app.sh`
-- **版本对照**：Android 移植方案源自 v1.0.24，仓库 `VERSION` 为 1.0.27，1.1.22 发行包的内核已更新至 DSH 0.3.0-rc.3。
+- **版本对照**：Android 移植方案源自 v1.0.24，仓库 `VERSION` 为 1.1.22，1.1.22 发行包的内核已更新至 DSH 0.3.0-rc.3。
 
 **历史版本策略（以下仅指 1.0.x 分支）**
 
@@ -250,36 +250,16 @@ DSH 的插件机制原样可用。两条入口：
 
 ## 8. 开发环境与构建
 
-> **仓库源码基线为 1.0.27。** 下面的构建步骤与第 9 节测试记录保留自原移植方案。仓库尚未同步 1.1.22 的全部源码，不能用这些命令直接复现本次 APK。
-
-**前置**
-
-- Linux 构建机（x86_64 / aarch64）
-- JDK 21
-- `android-sdk/build-tools/29.0.3`（`aapt2` / `zipalign` / `apksigner`）
-- **D8**（R8 发行包里的 `r8.jar`；dx 编不了 Shizuku 的 invokedynamic）
-- Android platform jar（**API 30**）
-- Node.js（`install-dsh.sh` 拉包用）
-- Termux 的 bionic 产物（作为运行时来源，路径用 `TERMUX_PREFIX` 指定）
-
-**不需要 Gradle**：构建是 `aapt2 → javac → D8 → zipalign → apksigner` 的手工流水线。
+使用 Linux x86_64 或 WSL2 的 Linux 文件系统。准备 JDK 21、Python 3.10+、Node.js 24、npm 11、Bash、GNU coreutils、tar、gzip、patch、zip 和 Android SDK。通过 SDK Manager 安装 platform 30、build-tools 29.0.3 和 35.0.0（D8）。构建时需要访问 npm。1.1.22 的源码补充在原发行标签之后，请从 main 获取。
 
 ```bash
-bash scripts/install-dsh.sh            # 1. 拉 @deepseek-ai/dsh 到 bionic-dsh/
-bash scripts/fetch-sherpa.sh           # 2. 取语音运行时（app/libs、app/jni/lib）
-bash patches/apply-payload-patches.sh  # 3. 给负载打 Android 适配补丁
-bash scripts/stage-bionic-assets.sh    # 4. 组装内嵌运行时到 app/asset-stage/
-bash scripts/build-app.sh              # 5. 出 APK（首次生成 keystore.jks）
-bash scripts/check-tag.sh              # 发布前机械校验
+export ANDROID_HOME="$HOME/Android/Sdk"
+bash scripts/build-app.sh
 ```
 
-- 版本号只有一个来源：仓库根目录 **`VERSION`**（`APP_VERSION` / `APP_VERSION_CODE` / `DSH_VERSION`），脚本、manifest、APK 名与日志都从它读
-- 签名：`scripts/build-app.sh` 首次运行生成 `keystore.jks` 与密码文件，**仓库不提交**（`.gitignore` 已排除）；丢了就无法覆盖升级
-- `app/libs/*.jar`、`app/jni/lib/` 是 `fetch-sherpa.sh` 解出的预编译依赖，同样不提交
+脚本校验仓库内 ARM64 运行依赖（Node、OCR、JNI 和 Android 库）的 SHA-256，按 kernel/package-lock.json 安装 DSH 并禁用 npm 生命周期脚本，在临时目录中应用 patches/deephand 补丁，从 plugins/ 重新打包两个插件。无需旧 APK、手机或 Gradle。参见[第三方声明](deps/THIRD-PARTY-NOTICES.md)。
 
-> **旧版构建缺口**：`install-dsh.sh` 未安装旧版所用的 `dsh-screen-operate` 和 `dsh-web-mobile`。旧构建需要另外准备这些依赖。1.1.22 的清单见第 13 节。
-
----
+产物为 `out/deephand-1.1.22.apk`。每次默认生成一次性测试签名，不能覆盖官方安装。需要持续更新自签版本时，通过环境变量 KEYSTORE 指向仓库外已有密钥库，KS_ALIAS 指定别名，KS_PASS 提供相同的库密码和密钥密码。请勿提交密钥和密码。构建时间和签名会影响 APK 哈希。
 
 ## 9. 技术设计与平台适配
 

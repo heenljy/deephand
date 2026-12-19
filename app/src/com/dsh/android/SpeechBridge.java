@@ -172,6 +172,15 @@ final class SpeechBridge {
         if (wave.sampleCount() > MAX_SAMPLES) {
             throw new IOException("audio too long: " + wave.sampleCount() + " samples");
         }
+        // Skip silent or nearly silent input before allocating an inference stream.
+        int frame = Math.max(1, wave.sampleRate / 50);
+        int activeFrames = 0;
+        for (int at = 0; at + frame <= wave.samples.length; at += frame) {
+            double power = 0;
+            for (int i = at; i < at + frame; i++) power += wave.samples[i] * wave.samples[i];
+            if (power > frame * 0.000004 && ++activeFrames >= 4) break;
+        }
+        if (activeFrames < 4) return new Result("", lang, wave.durationMs(), 0);
         OfflineRecognizer recognizer = recognizer(lang);
         inferLock.lock();
         try {
@@ -185,7 +194,7 @@ final class SpeechBridge {
                 String detected = result.getLang() == null ? lang : result.getLang();
                 long ms = System.currentTimeMillis() - started;
                 Log.i(TAG, "asr: " + wave.sampleCount() + " samples @" + wave.sampleRate
-                        + " in " + ms + "ms -> " + (text.length() > 40 ? text.length() + " chars" : text));
+                        + " in " + ms + "ms, " + text.length() + " chars");
                 return new Result(text, detected, wave.durationMs(), ms);
             } finally {
                 stream.release();

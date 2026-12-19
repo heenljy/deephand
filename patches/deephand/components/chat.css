@@ -1,0 +1,20 @@
+body .EvIC1a_column .Sixlwa_userRow{gap:7px}
+body .Sixlwa_userRow .Sixlwa_userStack{max-width:87%;min-width:0}
+body .Sixlwa_userRow .ve6bba_bubble{background:var(--dh-fill,#eee)!important;color:var(--dh-ink)!important;font-size:calc(15px + var(--dsh-content-font-delta,0px));border-radius:20px 20px 6px 20px!important;line-height:1.65;padding:10px 15px!important;overflow-wrap:anywhere}
+body .EvIC1a_column [data-turn-process]{font-size:13px;color:var(--dh-low);min-height:32px;gap:6px;border-bottom:0!important}
+body .EvIC1a_column .O_Ebla_title{font-size:13px;color:var(--dh-low)}
+body .EvIC1a_column .lcKema_thinkBody,body .EvIC1a_column .hWmORq_reasoning{font-size:13px;line-height:1.65;color:var(--dh-low)}
+.dh-issue{width:100%;min-width:0;box-sizing:border-box;border-radius:19px;background:var(--dh-fill);padding:16px;color:var(--dh-ink);text-align:left;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.dh-issue strong{font-size:15px;font-weight:600}
+.dh-issue p{margin:6px 0 0;color:var(--dh-low);line-height:1.6}
+.dh-issue-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 2px}
+.dh-issue-actions button{font:inherit;font-size:13px;font-weight:500;color:var(--dh-ink);background:transparent;border:1px solid var(--dh-rule);border-radius:24px;min-height:38px;padding:7px 13px;cursor:pointer}
+.dh-issue-actions button:first-child{background:var(--dh-ink);color:var(--dh-bg);border-color:transparent}
+.dh-issue-actions button:active{transform:scale(.96)}
+.dh-issue details{font-size:12px;color:var(--dh-low);margin-top:10px}
+.dh-issue summary{display:flex;align-items:center;gap:7px;min-height:28px;cursor:pointer;list-style:none}
+.dh-issue summary:after{content:"";height:5px;width:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);margin-top:-3px}
+.dh-issue details[open] summary:after{transform:rotate(225deg);margin-top:3px}
+.dh-issue code{font-size:11px;white-space:normal;word-break:break-all}
+@media(max-width:365px){body .EvIC1a_scroll{padding-inline:16px!important}.dh-issue-actions button{padding-inline:11px}}
+

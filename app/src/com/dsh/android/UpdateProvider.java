@@ -26,11 +26,13 @@ public class UpdateProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/" + file.getName());
     }
 
+    static boolean valid(String name) {
+        return name != null && name.matches("deephand-[0-9a-f]{64}\\.apk");
+    }
+
     private File resolve(Uri uri) {
         String name = uri.getLastPathSegment();
-        if (name == null) {
-            return null;
-        }
+        if (!AUTHORITY.equals(uri.getAuthority()) || uri.getPathSegments().size() != 1 || !valid(name)) return null;
         return new File(getContext().getCacheDir(), name);
     }
 

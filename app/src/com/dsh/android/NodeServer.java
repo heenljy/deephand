@@ -144,7 +144,7 @@ public class NodeServer extends Service {
     /** Fan a line out to listeners and to the on-disk log the diagnostics page reads. */
     private void logLine(String line) {
         DiagnosticServer.appendLog(getFilesDir(), line);
-        Log.i(TAG, line);
+        Log.i(TAG, DiagnosticServer.redact(line));
         broadcastLog(line);
     }
 
@@ -807,6 +807,10 @@ public class NodeServer extends Service {
                     + modules.listFiles().length + " entries total");
         }
 
+        // 首次启动先种 preset 配置（对话 / 工作模式）。必须在 ensurePluginRows 之前：
+        // 后者只往已存在的文件里追加插件行，先种下种子才能两样都有。
+        seedProfilePatch(web);
+
         // 自带插件先落盘：ensurePluginRows 只给"能从 profile 解析到"的包写 loader 行。
         installAssetsPlugins(web);
 
@@ -876,6 +880,10 @@ public class NodeServer extends Service {
      * with the app or dropped into /sdcard/DSH/plugins by hand.
      */
     private static final String[][] BUNDLED_ROWS = {
+            // 2026-11-30：把自有插件打进 APK 自带载荷（均为脱敏版）。
+            {"memory", "dsh-memory"},
+            {"memory-ui", "dsh-memory-ui"},
+            {"persona-cards", "dsh-persona-cards"},
             {"screen-operate", "dsh-screen-operate"},
             /*
              * 本机语音 provider。官方 speech-to-text-sensevoice 走 sherpa-onnx-node，
@@ -929,6 +937,229 @@ public class NodeServer extends Service {
              * the mobile UI work.
              */
     };
+
+    /**
+     * 首次启动把 assets/cordis-seed.yml 种进 profile，让新装的 APK 自带
+     * 对话 / 工作两个模式（agent-preset 的 chat 与 work）。
+     *
+     * 只种一次：patch 已存在就不动——那是用户状态，可能被手工改过。
+     * 必须早于 ensurePluginRows：它只往已有文件追加插件行，不会补 preset。
+     */
+    /**
+     * 把 assets/cordis-seed.yml 按「顶层块」幂等补齐进 profile。
+     *
+     * 旧实现只在 profile 不存在时整份写入，于是升级 APK 永远改不动已有 profile：
+     * 用户看到的仍是上一版的模式列表（四个官方 preset 全露出来）和缺失的配置。
+     * 更糟的是 restoreUserState 会先把 /sdcard/DSH/.dsh-state 里的旧 profile
+     * 拷回来，清除应用数据也没用 —— 只有块级补齐才能让升级真正生效。
+     *
+     * 规则：已有同名块就跳过（不覆盖用户手工改动），缺的追加。
+     * 块的身份：顶层 "- id: X" 取 "id: X"；顶层 "- insert:" 取其内部第一个 "- id: Y"。
+     */
+    private void seedProfilePatch(File web) {
+        File patch = new File(web, "cordis.patch.yml");
+        String seed;
+        try {
+            seed = readTextStream(getAssets().open("cordis-seed.yml"));
+        } catch (Throwable t) {
+            logLine("profile seed: cannot read asset: " + t);
+            return;
+        }
+        if (seed.trim().isEmpty()) {
+            logLine("profile seed: asset is empty");
+            return;
+        }
+
+        String existing = "";
+        if (patch.isFile()) {
+            try {
+                existing = readTextStream(new java.io.FileInputStream(patch));
+            } catch (Throwable t) {
+                logLine("profile seed: cannot read profile: " + t);
+                return;
+            }
+        }
+
+        /*
+         * 丢弃引用「本版 APK 装不出来的插件」的 insert 块。
+         *
+         * profile 是从 /sdcard/DSH/.dsh-state 恢复的，很可能带着上一个版本
+         * （整合版）留下的 memory / memory-ui / persona-cards —— 纯净版没有这些
+         * 包，dsh 启动时会报 "Cannot find module" 并让整块条目失活。块级补齐
+         * 只追加不删除，所以必须在这里清一遍。
+         *
+         * 判据是 node_modules 里有没有同名目录：installAssetsPlugins 和
+         * runtime 的 200 个 bundled package 都已经在那里，能解析的不会被误删。
+         */
+        String cleaned = pruneUnavailablePluginBlocks(existing, web);
+        if (!cleaned.equals(existing)) {
+            existing = cleaned;
+            try {
+                java.io.FileOutputStream out = new java.io.FileOutputStream(patch, false);
+                try {
+                    out.write(existing.getBytes("UTF-8"));
+                } finally {
+                    out.close();
+                }
+                logLine("profile patch: rewrote profile after dropping unavailable plugins");
+            } catch (Throwable t) {
+                logLine("profile patch: prune rewrite failed: " + t);
+            }
+        }
+
+        /*
+         * 本版 APK 不提供 dsh-screen-operate。早前的构建（1.0.31）把它的
+         * insert 行写进了 profile，Loader 解析时会因为「找不到插件」拒绝
+         * 整个 profile，dsh 直接起不来 —— 表现为启动页永远停在「正在连接」。
+         * 块级补齐只会追加、删不掉已有引用，所以这里先清理一次。
+         *
+         * 只在插件确实无法解析时才删：用户通过 /sdcard/DSH/plugins 侧载了它，
+         * node_modules 里会有目录，那种情况必须保留。
+         */
+        if (existing.contains("dsh-screen-operate")
+                && !new File(new File(web, "node_modules"), "dsh-screen-operate").isDirectory()) {
+            String pruned = existing.replaceAll(
+                    "(?m)^[ \\t]*- id: screen-operate[ \\t]*\\r?\\n"
+                    + "[ \\t]*name: 'dsh-screen-operate'[ \\t]*\\r?\\n", "");
+            if (!pruned.equals(existing)) {
+                existing = pruned;
+                try {
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(patch, false);
+                    try {
+                        out.write(existing.getBytes("UTF-8"));
+                    } finally {
+                        out.close();
+                    }
+                    logLine("profile patch: dropped stale dsh-screen-operate reference");
+                } catch (Throwable t) {
+                    logLine("profile patch: prune rewrite failed: " + t);
+                }
+            }
+        }
+
+        java.util.List<String> missing = new java.util.ArrayList<String>();
+        for (String block : splitTopLevelBlocks(seed)) {
+            String key = blockKey(block);
+            if (key == null || existing.contains(key)) {
+                continue;
+            }
+            missing.add(block.trim());
+        }
+        if (missing.isEmpty()) {
+            logLine("profile patch: every seed block already present");
+            return;
+        }
+
+        StringBuilder add = new StringBuilder();
+        for (String block : missing) {
+            add.append("\n").append(block).append("\n");
+        }
+        try {
+            java.io.FileOutputStream out = new java.io.FileOutputStream(patch, true);
+            try {
+                if (existing.length() > 0 && !existing.endsWith("\n")) {
+                    out.write("\n".getBytes("UTF-8"));
+                }
+                out.write(add.toString().getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+            logLine("profile patch: appended " + missing.size() + " seed block(s)");
+        } catch (Throwable t) {
+            logLine("profile seed append failed: " + t);
+        }
+    }
+
+    private static String readTextStream(java.io.InputStream in) throws java.io.IOException {
+        try {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                buf.write(chunk, 0, n);
+            }
+            return new String(buf.toByteArray(), "UTF-8");
+        } finally {
+            in.close();
+        }
+    }
+
+    /** Split a patch file into top-level blocks: a line starting with "- " begins one. */
+    private static java.util.List<String> splitTopLevelBlocks(String text) {
+        java.util.List<String> blocks = new java.util.ArrayList<String>();
+        StringBuilder cur = null;
+        for (String line : text.split("\n", -1)) {
+            if (line.startsWith("- ")) {
+                if (cur != null) {
+                    blocks.add(cur.toString());
+                }
+                cur = new StringBuilder(line).append("\n");
+            } else if (cur != null) {
+                cur.append(line).append("\n");
+            }
+        }
+        if (cur != null) {
+            blocks.add(cur.toString());
+        }
+        return blocks;
+    }
+
+    /**
+     * Drop every top-level "- insert:" block whose packaged plugin is not resolvable
+     * from the profile's node_modules. Non-insert blocks and leading comments are kept
+     * verbatim.
+     */
+    private String pruneUnavailablePluginBlocks(String existing, File web) {
+        File modules = new File(web, "node_modules");
+        StringBuilder out = new StringBuilder();
+        StringBuilder block = null;
+        for (String line : existing.split("\n", -1)) {
+            if (line.startsWith("- ")) {
+                if (block != null) {
+                    appendIfPluginAvailable(out, block.toString(), modules);
+                }
+                block = new StringBuilder(line).append("\n");
+            } else if (block != null) {
+                block.append(line).append("\n");
+            } else {
+                out.append(line).append("\n");
+            }
+        }
+        if (block != null) {
+            appendIfPluginAvailable(out, block.toString(), modules);
+        }
+        return out.toString();
+    }
+
+    private void appendIfPluginAvailable(StringBuilder out, String block, File modules) {
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("name: '(dsh-[a-z0-9-]+)'").matcher(block);
+        if (m.find()) {
+            String name = m.group(1);
+            if (!new File(modules, name).isDirectory()) {
+                logLine("profile patch: dropped unavailable plugin row: " + name);
+                return;
+            }
+        }
+        out.append(block);
+    }
+
+    /** "- id: X" -> "id: X"；"- insert:" -> 内部第一个 "- id: Y" -> "id: Y"。 */
+    private static String blockKey(String block) {
+        String first = block.split("\n", 2)[0].trim();
+        if (first.startsWith("- id: ")) {
+            return first.substring(2);
+        }
+        if (first.equals("- insert:")) {
+            for (String line : block.split("\n")) {
+                String t = line.trim();
+                if (t.startsWith("- id: ")) {
+                    return t.substring(2);
+                }
+            }
+        }
+        return null;
+    }
 
     private void ensurePluginRows(File web) {
         File patch = new File(web, "cordis.patch.yml");
@@ -1610,9 +1841,12 @@ public class NodeServer extends Service {
                 + "\n"
                 + "## Where you are\n"
                 + "\n"
-                + "- Your working directory (cwd) is `" + cwd.getAbsolutePath() + "`.\n"
-                + "  That is the exact path `pwd` prints -- use it for relative paths, and do not\n"
-                + "  assume a different spelling (`/sdcard/...`) is a different directory.\n"
+                + "- The current working directory is whatever the runtime context reports, i.e. the\n"
+                + "  `pwd` you get in bash. This file is a seed template and must not hard-code a\n"
+                + "  path: devices differ. `/storage/emulated/0/DSH` is the shared workspace, and is\n"
+                + "  only the cwd when the app actually holds shared-storage access.\n"
+                + "  On this device the app probed: `" + cwd.getAbsolutePath() + "` -- if `pwd`\n"
+                + "  disagrees, trust `pwd` and use absolute paths.\n"
                 + "- Shared storage is reachable: `/sdcard` is `/storage/emulated/0`.\n"
                 + "  `Download`, `Documents`, `DCIM`, `Pictures` and your own workspace are all readable\n"
                 + "  and writable. Files you create here are visible in the phone's file manager.\n"
@@ -1828,6 +2062,27 @@ public class NodeServer extends Service {
     }
 
     /** Write the instructions if they changed; log the path either way. */
+    /** 目录真实可写吗：写一个探针文件再删掉，失败即视为不可写。 */
+    private static boolean isWritableDir(File dir) {
+        if (!dir.isDirectory()) {
+            return false;
+        }
+        File probe = new File(dir, ".dsh-write-probe-" + System.nanoTime());
+        try {
+            java.io.FileOutputStream out = new java.io.FileOutputStream(probe);
+            try {
+                out.write('1');
+            } finally {
+                out.close();
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            probe.delete();
+        }
+    }
+
     private void writeInstructions(File target, String body) {
         try {
             File parent = target.getParentFile();
@@ -1840,9 +2095,20 @@ public class NodeServer extends Service {
                 java.io.FileInputStream in = new java.io.FileInputStream(target);
                 int n = in.read(existing);
                 in.close();
-                if (n == existing.length && new String(existing, "UTF-8").equals(body)) {
+                String text = new String(existing, "UTF-8");
+                if (n == existing.length && text.equals(body)) {
                     return;
                 }
+                /*
+                 * 只替换「旧种子模板」，用户手改过的文件一律不动。
+                 * 旧种子把共享工作区写成了 cwd（`Your working directory (cwd) is`），
+                 * 新版模板已经没有这句话。用户如果自己加过规则，文件里也不会有它。
+                 */
+                if (!text.contains("Your working directory (cwd) is")) {
+                    logLine("agent instructions kept (user-modified): " + target.getAbsolutePath());
+                    return;
+                }
+                logLine("agent instructions migrated from old template: " + target.getAbsolutePath());
             }
             java.io.FileOutputStream out = new java.io.FileOutputStream(target);
             out.write(body.getBytes("UTF-8"));
@@ -2568,8 +2834,17 @@ public class NodeServer extends Service {
         File workspace = home;
         File visible = new File("/sdcard/DSH");
         try {
-            if (visible.isDirectory() || visible.mkdirs()) {
+            /*
+             * isDirectory() 只能证明目录「存在」，证明不了「能用」。
+             * 分区存储下 /sdcard/DSH 常常存在、stat 能过，但 App 没拿到
+             * 共享存储权限 —— 这时把它当 cwd，模板会写这个路径，而进程
+             * 实际读写全失败，模型只能一路猜路径。
+             * 所以这里真的写一个探针文件，成功才采用。
+             */
+            if ((visible.isDirectory() || visible.mkdirs()) && isWritableDir(visible)) {
                 workspace = visible;
+            } else {
+                logLine("workspace: /sdcard/DSH not writable, using private home");
             }
         } catch (Throwable ignored) {
             // no storage permission yet; the private home stays the workspace

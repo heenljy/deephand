@@ -1,0 +1,9 @@
+{
+  "name": "sharp",
+  "version": "0.35.5-purejs",
+  "description": "Pure-JavaScript sharp-compatible image pipeline for Android/bionic (no native modules)",
+  "main": "index.js",
+  "type": "commonjs",
+  "license": "Apache-2.0",
+  "private": true
+}

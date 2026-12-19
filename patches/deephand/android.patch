@@ -1,0 +1,1321 @@
+--- a/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js
++++ b/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js
+@@ -291,10 +291,13 @@
+ 			shutdown.interrupt(code);
+ 		};
+ 		process.on("SIGTERM", () => {
++			/* dsh-sigterm-logged */
++			console.error("[dsh] SIGTERM received -> shutting down (exit 0)");
+ 			interrupt(0);
+ 		});
+ 		process.on("SIGINT", () => {
+-			interrupt(130);
++			/* dsh-sigint-ignored */
++			console.error("[dsh] SIGINT ignored (the shell tool's interrupt reached the harness)");
+ 		});
+ 		installFailLoud(NAME, process, async () => {
+ 			await app.current?.fiber.dispose();
+--- a/@deepseek-ai/dsh-agent-loop/lib/index.js
++++ b/@deepseek-ai/dsh-agent-loop/lib/index.js
+@@ -756,7 +756,10 @@
+ 		try {
+ 			while (true) {
+ 				signal.throwIfAborted();
+-				const step = phase.step + 1;
++				/* P37a: a resumed or re-entered loop can carry a stale phase.step; the
++				 * session projection still knows the last step this turn actually wrote. */
++				const boundary = this.loopCtx.sessionProjections.stateOf(this.session, "turnBoundary");
++				const step = Math.max(phase.step, boundary?.lastStep ?? 0) + 1;
+ 				const decision = await this.preStep(target, {
+ 					turn,
+ 					step
+--- a/@deepseek-ai/dsh-attachment-local/lib/index.js
++++ b/@deepseek-ai/dsh-attachment-local/lib/index.js
+@@ -82,9 +82,29 @@
+ * @param hasAlpha - decoded source alpha fact selecting the codec.
+ * @returns encoders ordered from highest to lowest ladder quality.
+ */
++async function encodePng(pipeline, compressionLevel) {
++	const { data, info } = await pipeline.png({
++		compressionLevel
++	}).toBuffer({ resolveWithObject: true });
++	return {
++		data: new Uint8Array(data),
++		mediaType: "image/png",
++		width: info.width,
++		height: info.height
++	};
++}
+ function encodingLadder(prepared, hasAlpha) {
+ 	const mediaType = hasAlpha ? "image/webp" : "image/jpeg";
+-	return IMAGE_ENCODING_QUALITIES.map((quality) => (() => encode(prepared.clone(), mediaType, quality)));
++	const attempts = IMAGE_ENCODING_QUALITIES.map((quality) => (() => encode(prepared.clone(), mediaType, quality)));
++	/*
++	 * Android: the payload's pure-JS sharp cannot encode WebP, and 0.2.1 selects
++	 * WebP for every image that carries alpha -- an Android screenshot is RGBA,
++	 * so that is the ordinary case rather than an exotic one. Keep the WebP rungs
++	 * (a host with real libvips still gets them) and add PNG rungs that preserve
++	 * alpha when WebP is unavailable.
++	 */
++	if (!hasAlpha) return attempts;
++	return [...attempts, ...[6, 9].map((level) => () => encodePng(prepared.clone(), level))];
+ }
+ /**
+ * Execute encoding candidates in preference order and stop after the first fitting output.
+@@ -267,7 +287,14 @@
+ 		return await verifyNormalizedImage(isExhaustedEncoding(encoded) ? encoded.smallest : encoded, detected.mediaType === "image/gif" ? void 0 : detected.hasAlpha);
+ 	} catch (error) {
+ 		if (error instanceof AttachmentError) throw error;
+-		throw new AttachmentError(`The ${detected.mediaType === "image/png" && detected.depth !== "uchar" ? `${detected.depth === "ushort" ? "16-bit" : detected.depth} PNG` : `${detected.depth} ${detected.mediaType.slice(6).toUpperCase()}`} could not be converted to the normalized 8-bit sRGB form.`, "ATTACHMENT_WRITE_FAILED", { cause: error });
++		/* Android: no working encoder -- store the admitted bytes rather than refuse the upload. */
++		console.error("[attachment] no usable image encoder, storing the original: " + (error && error.message ? error.message : String(error)));
++		return {
++			data,
++			mediaType: detected.mediaType,
++			width: detected.width,
++			height: detected.height
++		};
+ 	}
+ }
+ //#endregion
+@@ -359,11 +386,21 @@
+ 	/* v8 ignore next -- Windows cannot open directory handles; NTFS metadata journaling owns entry durability there. */
+ 	if (process.platform === "win32") return;
+ 	/* v8 ignore start -- Windows cannot exercise directory fsync; POSIX behavior tests enforce this peer. */
+-	const handle = await open(path, constants.O_RDONLY);
+ 	try {
+-		await handle.sync();
+-	} finally {
+-		await handle.close();
++		const handle = await open(path, constants.O_RDONLY);
++		try {
++			await handle.sync();
++		} finally {
++			await handle.close();
++		}
++	} catch (error) {
++		/*
++		 * Android: the durability walk reaches ancestors above the app's own data
++		 * directory, which the sandbox does not let the app open. Entry durability
++		 * there is best effort; the file content is synced by its writer.
++		 */
++		const code = error?.code;
++		if (code !== "EACCES" && code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOENT" && code !== "EBADF") throw error;
+ 	}
+ 	/* v8 ignore stop */
+ }
+@@ -477,12 +514,30 @@
+ 	const parent = dirname(target);
+ 	try {
+ 		await ensureDurableDirectory(parent, await ensureDurableHome(dirname(dirname(resolve(root)))));
++		/* Same platform limit as publishStagedObject(), different fallback: `source` is the
++		 * canonical object and other aliases still reference it, so it must stay where it is --
++		 * rename would break every one of them. Copy the bytes instead; "wx" keeps the
++		 * exclusive-create semantics link(2) gave us, and mode 384 (0o600) matches the patch
++		 * this was verified with on the device. */
+ 		try {
+ 			await link(source, target);
+ 		} catch (error) {
+-			/* v8 ignore next -- Private same-filesystem directories make EEXIST the only recoverable link race. */
+-			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+-			if (await digestFile(target) !== sha256) throw new AttachmentError("Stored attachment failed integrity verification.", "ATTACHMENT_CORRUPT");
++			const code = error instanceof Error && "code" in error ? error.code : void 0;
++			if (code === "EEXIST") {
++				if (await digestFile(target) !== sha256) throw new AttachmentError("Stored attachment failed integrity verification.", "ATTACHMENT_CORRUPT");
++			} else if (code === "EACCES" || code === "EPERM" || code === "ENOSYS" || code === "ENOTSUP" || code === "EXDEV") {
++				try {
++					await writeFile(target, await readFile(source), { mode: 384, flag: "wx" });
++				} catch (copyError) {
++					/* The copy keeps the exclusivity link(2) had: a target that appeared in between
++					 * is deduplicated exactly like the EEXIST branch above instead of failing the
++					 * save. Stored file paths are content-addressed, so saving one attachment a
++					 * second time (or retrying one upload) lands here. */
++					const copyCode = copyError instanceof Error && "code" in copyError ? copyError.code : void 0;
++					if (copyCode !== "EEXIST") throw copyError;
++					if (await digestFile(target) !== sha256) throw new AttachmentError("Stored attachment failed integrity verification.", "ATTACHMENT_CORRUPT");
++				}
++			} else throw error;
+ 		}
+ 		await chmod(target, 256);
+ 		const stop = resolve(root);
+@@ -538,14 +593,24 @@
+ 	const parent = dirname(target);
+ 	try {
+ 		await ensureDurableDirectory(parent, staged.boundary);
++		/* Android's app-private storage refuses link(2) with EACCES -- the app probes this on
++		 * every boot ("hard link: FAILED -> AccessDeniedException") while fsync, chmod and
++		 * rename all work there. Staging lives on the same filesystem as the target, so
++		 * rename(2) publishes just as atomically and consumes the staged name: that is why the
++		 * trailing unlink is skipped once rename took the file. */
++		let stagedConsumed = false;
+ 		try {
+ 			await link(staged.path, target);
+ 		} catch (error) {
+-			/* v8 ignore next -- Private same-filesystem directories make EEXIST the only recoverable link race. */
+-			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+-			if (await digestFile(target) !== staged.sha256) throw new AttachmentError("Stored attachment failed integrity verification.", "ATTACHMENT_CORRUPT");
++			const code = error instanceof Error && "code" in error ? error.code : void 0;
++			if (code === "EEXIST") {
++				if (await digestFile(target) !== staged.sha256) throw new AttachmentError("Stored attachment failed integrity verification.", "ATTACHMENT_CORRUPT");
++			} else if (code === "EACCES" || code === "EPERM" || code === "ENOSYS" || code === "ENOTSUP" || code === "EXDEV") {
++				await rename(staged.path, target);
++				stagedConsumed = true;
++			} else throw error;
+ 		}
+-		await unlink(staged.path);
++		if (!stagedConsumed) await unlink(staged.path);
+ 		await chmod(target, 256);
+ 		const stop = resolve(root);
+ 		for (let level = parent; level !== stop; level = dirname(level)) {
+--- a/@deepseek-ai/dsh-client-ui-deliverables/lib/index.js
++++ b/@deepseek-ai/dsh-client-ui-deliverables/lib/index.js
+@@ -107,6 +107,35 @@
+ 	return remote?.code === "session/not-found" || remote?.code === "workspace-file/not-found" || remote?.code === "workspace-file/not-regular-file" || error instanceof Error && "code" in error && (error.code === "SESSION_QUERY_SESSION_NOT_FOUND" || error.code === "SESSION_QUERY_EVENT_NOT_FOUND" || error.code === "ENOENT" || error.code === "ENOTDIR") ? 404 : 500;
+ }
+ /**
++ * P36: resolve the path behind an open coordinate, naming the Android failure stage.
++ *
++ * `stat` is the workspace lookup that turns a card's recorded path into an absolute
++ * one. When the path is gone it throws, and the route catch used to answer 404 -- the
++ * card could only say "open failed, retry", because P35c's `missing` stage was only
++ * reachable after a successful stat. Name the stage here, before the native open runs.
++ * Desktop keeps the 404: that is its contract.
++ * @param stat - performs the workspace lookup and resolves to the entry.
++ * @returns the entry, or the 502 refusal to answer with.
++ */
++async function resolveAndroidOpenPath(ctx, request, action, stat) {
++	try {
++		return await stat();
++	} catch (statError) {
++		request.signal.throwIfAborted();
++		if (failureStatus(statError) !== 404 || ctx.sessionController.workspaceDesktop().fileManager !== "android") throw statError;
++		const detail = statError instanceof Error ? statError.message : String(statError);
++		console.warn("open-in-app: android " + action + " handoff failed (missing): " + detail);
++		return Response.json({
++			step: "android-open",
++			stage: "missing",
++			detail
++		}, {
++			status: 502,
++			headers: { "cache-control": "no-store" }
++		});
++	}
++}
++/**
+ * Read the addressed event once the Host desktop is known to be available.
+ * @returns the event with its Session header, or the refusal to answer with.
+ */
+@@ -224,11 +253,13 @@
+ 		const workspaceRoot = changes.cwd;
+ 		const file = changes.files[index];
+ 		if (file === void 0) return new Response("Changed file not found in this summary.", { status: 404 });
+-		const { absolutePath: path } = await ctx.workspaceFiles.stat({
++		/* P36: the changes card -- the same missing stage, same coordinates shape. */
++		const resolved = await resolveAndroidOpenPath(ctx, request, action, () => ctx.workspaceFiles.stat({
+ 			sessionId: id,
+ 			workspaceRoot
+-		}, file.path, request.signal);
+-		return await openVerified(ctx, request, path, action);
++		}, file.path, request.signal));
++		if (resolved instanceof Response) return resolved;
++		return await openVerified(ctx, request, resolved.absolutePath, action);
+ 	} catch (error) {
+ 		request.signal.throwIfAborted();
+ 		return new Response("Changed file unavailable.", { status: failureStatus(error) });
+--- a/@deepseek-ai/dsh-host-open-in-app/lib/index.js
++++ b/@deepseek-ai/dsh-host-open-in-app/lib/index.js
+@@ -124,6 +124,10 @@
+ 		}) }
+ 	},
+ 	{
++		id: "android",
++		platforms: { android: spec(cli("dsh-open")) }
++	},
++	{
+ 		id: "filemanager",
+ 		platforms: { linux: spec(desktopCli("xdg-open")) }
+ 	},
+@@ -653,7 +657,13 @@
+ * @returns the declared spec; undefined off the declared three platforms.
+ */
+ function specFor(app, platform) {
+-	return platform === "darwin" || platform === "win32" || platform === "linux" ? app.platforms[platform] : void 0;
++	/*
++	 * Android counts too: there is no desktop here, but "open in an external
++	 * application" still has a meaning -- the system share sheet, reached through
++	 * the launcher shipped in usr/bin/dsh-open. Leaving android out of this list
++	 * is what made the deliverables panel claim no desktop was available.
++	 */
++	return platform === "darwin" || platform === "win32" || platform === "linux" || platform === "android" ? app.platforms[platform] : void 0;
+ }
+ /** Icon source for a resolved executable: Windows extracts from the binary itself. */
+ function executableIcon(path, internals) {
+--- a/@deepseek-ai/dsh-llm-deepseek/lib/index.js
++++ b/@deepseek-ai/dsh-llm-deepseek/lib/index.js
+@@ -2303,6 +2303,15 @@
+ 				if (timeoutOf(watchdog.signal, "MESSAGES_IDLE") !== void 0) throw new LlmError("DeepSeek Messages stream idle timeout", "TIMEOUT", { cause: error });
+ 				if (options.signal?.aborted) throw new LlmError("DeepSeek Messages request aborted", "ABORTED", { cause: error });
+ 				if (error instanceof LlmError) throw error;
++				/*
++				 * Android: a second physical copy of @deepseek-ai/dsh-llm (runtime vs
++				 * $DSH_HOME/node_modules) makes `instanceof` fail across realms, which
++				 * relabels every real LlmError -- AUTH, MISSING_CREDENTIAL,
++				 * ACCOUNT_SIGN_IN_REQUIRED -- as TRANSPORT and retries it five times.
++				 * Recognize the brand the class sets on itself; a genuine fetch failure
++				 * carries neither that name nor a stable code.
++				 */
++				if (typeof error === "object" && error !== null && error.name === "LlmError" && typeof error.code === "string" && error.code.length > 0) throw error;
+ 				throw new LlmError("DeepSeek Messages transport failed", "TRANSPORT", { cause: error });
+ 			} finally {
+ 				consumer.abort();
+--- a/@deepseek-ai/dsh-llm-deepseek-api-key/lib/index.js
++++ b/@deepseek-ai/dsh-llm-deepseek-api-key/lib/index.js
+@@ -4,6 +4,38 @@
+ import { PUBLIC_BASE_URL, catalogModelInfo, createModelListingCache, deepSeekConfigFields, isBuiltInCatalog, modelListingConfigFields, modelListingURL, plainOptions, refuseListedModel, registerDeepSeekProvider, resolveAdapterOptions, resolveListedCatalog, resolveListingTiming } from "@deepseek-ai/dsh-llm-deepseek";
+ import z from "@deepseek-ai/schemastery";
+ import { credentialRef } from "@deepseek-ai/dsh-credentials";
++import { readFileSync } from "node:fs";
++/*
++ * Android: last-resort credential read straight from the managed document.
++ * The credentials service is composition-dependent (the headless profile ships
++ * it disabled) and the harness home is fixed by the launcher, so the file --
++ * not the service -- is the one thing that is always there. Read-only: nothing
++ * here is materialized into the environment.
++ */
++function managedCredential(ref) {
++	try {
++		const home = process.env.DSH_HOME ?? `${process.env.HOME ?? ""}/.dsh`;
++		const text = readFileSync(`${home}/.credentials.yaml`, "utf8");
++		const wanted = String(ref);
++		let inRefs = false;
++		for (const raw of text.split("\n")) {
++			const trimmed = raw.trim();
++			if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
++			if (raw.charAt(0) !== " " && raw.charAt(0) !== "\t") {
++				inRefs = trimmed === "refs:";
++				continue;
++			}
++			if (!inRefs) continue;
++			const hit = raw.match(/^\s+([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/u);
++			if (hit === null || hit[1] !== wanted) continue;
++			const value = hit[2].replace(/^["']|["']$/gu, "");
++			if (value.length > 0) return value;
++		}
++		return void 0;
++	} catch (_unreadable) {
++		return void 0;
++	}
++}
+ //#region lib/types/config.js
+ /** Origin of the official API, the only endpoint whose `/models` listing this route follows. */
+ const OFFICIAL_ORIGIN = new URL(PUBLIC_BASE_URL).origin;
+--- a/@deepseek-ai/dsh-native-command/lib/index.js
++++ b/@deepseek-ai/dsh-native-command/lib/index.js
+@@ -173,12 +173,48 @@
+ 	if (windowsPath === "") throw new Error("wslpath returned no Windows path");
+ 	await openWindowsPath(windowsPath, signal, run);
+ }
++/**
++* Report a failed usr/bin/dsh-open handoff with the step that failed.
++*
++* dsh-open is the Android launcher: it hands the path to /device/open, which starts the
++* system share sheet. Its exit codes are the only place that says *where* the handoff
++* stopped (3 no argument, 4 the path is not visible to the app, 5 no device token,
++* 6 the device bridge refused it, 7 the HTTP call itself failed), and execFile turns
++* them into a numeric `code` with the script's stderr attached. Dropping that here is
++* what made every Android open failure surface as one opaque "open failed".
++* @param intent - "open" or "reveal", the gesture that was attempted.
++* @param path - absolute path handed to the launcher.
++* @param error - the execFile failure.
++* @returns an Error whose message names the step and whose `androidStage` is machine-readable.
++*/
++function androidHandoffFailure(intent, path, error) {
++	const code = error !== null && typeof error === "object" && "code" in error ? error.code : void 0;
++	const stderr = error !== null && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
++	const stage = code === "ENOENT" ? "launcher" : code === 3 ? "args" : code === 4 ? "missing" : code === 5 ? "token" : code === 6 || code === 7 ? "bridge" : typeof code === "number" ? "launcher" : "unknown";
++	const exit = code === void 0 ? "no exit code" : typeof code === "number" ? `exit ${code}` : String(code);
++	const head = stderr.split("\n")[0];
++	const failure = new Error(`android ${intent}: dsh-open failed (${exit}) for ${path}${head === "" ? "" : `: ${head}`}`, { cause: error });
++	failure.androidStage = stage;
++	return failure;
++}
+ /** Dispatch one shell-free platform command for the requested open intent. */
+ async function openNativePathWithIntent(path, signal, intent, internals = {}) {
+ 	const platform = internals.platform ?? process.platform;
+ 	const run = internals.run ?? runNativeCommand;
+ 	const env = internals.env ?? process.env;
+ 	const wsl = platform === "linux" && isWsl(internals);
++	if (platform === "android") {
++		/* dsh-open-open */
++		/* P35c: the launcher is the whole Android handoff -- keep its exit code and its
++		 * stderr instead of collapsing them into the caller's generic failure. */
++		try {
++			await run("dsh-open", [path], signal, "hidden");
++		} catch (error) {
++			signal.throwIfAborted();
++			throw androidHandoffFailure("open", path, error);
++		}
++		return;
++	}
+ 	if (!wsl && intent === "default" && BROWSER_DOCUMENTS.has(extname(path).toLowerCase()) && await openInBrowser(path, signal, platform, run, env)) return;
+ 	if (platform === "darwin") {
+ 		await run("open", intent === "text-editor" ? ["-t", path] : [path], signal, "hidden");
+@@ -211,7 +247,7 @@
+ */
+ function canOpenNativePath(internals = {}) {
+ 	const platform = internals.platform ?? process.platform;
+-	if (platform === "darwin" || platform === "win32") return true;
++	if (platform === "darwin" || platform === "win32" || platform === "android") return true; /* dsh-open-canopen */
+ 	if (platform !== "linux") return false;
+ 	const env = internals.env ?? process.env;
+ 	return isWsl(internals) || present(env.DISPLAY) || present(env.WAYLAND_DISPLAY);
+@@ -255,6 +291,13 @@
+ 	const platform = internals.platform ?? process.platform;
+ 	if (platform === "darwin") return "finder";
+ 	if (platform === "win32" || platform === "linux" && isWsl(internals)) return "explorer";
++	/*
++	 * Android has no desktop, but it does have a native action for this: the system
++	 * share sheet, reached through usr/bin/dsh-open, which hands the file to this app
++	 * (com.dsh.android) so it can start the chooser. Returning null here is what made
++	 * the deliverables card claim no desktop was available and render no button.
++	 */
++	if (platform === "android") return "android"; /* dsh-open-android */
+ 	return platform === "linux" ? "directory" : null;
+ }
+ /**
+@@ -291,6 +334,18 @@
+ 		await run("xdg-open", [dirname(path)], signal, "hidden");
+ 		return;
+ 	}
++	if (manager === "android") {
++		/* dsh-open-reveal */
++		/* P35c: same handoff, same diagnosis -- reveal is hidden on Android since P34, but
++		 * the branch stays reachable from other surfaces and must not lie either. */
++		try {
++			await run("dsh-open", [path], signal, "hidden");
++		} catch (error) {
++			signal.throwIfAborted();
++			throw androidHandoffFailure("reveal", path, error);
++		}
++		return;
++	}
+ 	throw new Error(`native file manager is unsupported on ${platform}`);
+ }
+ //#endregion
+--- a/@deepseek-ai/dsh-ptc-runtime-node/lib/index.js
++++ b/@deepseek-ai/dsh-ptc-runtime-node/lib/index.js
+@@ -666,13 +666,24 @@
+ //#endregion
+ //#region lib/types/environment.js
+ /** Native executable search, Windows system paths, and sandbox temporary paths retained in the OS environment. */
++/*
++ * Android: this node is a bionic build, so it cannot start without its library
++ * path, and its OpenSSL paths are compiled in pointing at the Termux prefix
++ * (see PITFALLS #11). Clearing these in a worker is not a clean environment, it
++ * is a broken one -- and TMPDIR would fall back to an unwritable /tmp.
++ */
+ const STARTUP_ENVIRONMENT_NAMES = new Set([
+ 	"PATH",
+ 	"PATHEXT",
+ 	"SYSTEMROOT",
+ 	"WINDIR",
+ 	"TEMP",
+-	"TMP"
++	"TMP",
++	"LD_LIBRARY_PATH",
++	"OPENSSL_CONF",
++	"SSL_CERT_FILE",
++	"SSL_CERT_DIR",
++	"TMPDIR"
+ ]);
+ /** Warnings that the runtime's own use of experimental Node features emits once per process. */
+ const RUNTIME_WARNINGS = new Set(["vm.USE_MAIN_CONTEXT_DEFAULT_LOADER is an experimental feature and might change at any time", "stripTypeScriptTypes is an experimental feature and might change at any time"]);
+--- a/@deepseek-ai/dsh-session-format-v3-to-v4/lib/index.js
++++ b/@deepseek-ai/dsh-session-format-v3-to-v4/lib/index.js
+@@ -1037,7 +1037,59 @@
+ * @param artifact - decoded artifact with its final inherited cut.
+ * @param knownEventTypes - installed event types whose payloads this reader interprets.
+ */
++/**
++ * P37: repair a duplicated step sequence before the relationship walk rejects
++ * the whole session. A resumed/retried turn can append `step/start` for a step
++ * that already ended; every byte and every other relationship is valid, so
++ * renumber just the affected step range in place and let the history load.
++ * @param artifact - decoded artifact whose events are renumbered in place.
++ */
++function repairV4StepSequence(artifact) {
++	const events = artifact.events;
++	let turn = null;
++	let nextStep = 1;
++	let openStep = null;
++	let remap = null;
++	for (const event of events) {
++		const data = event.data;
++		if (data === null || typeof data !== "object") continue;
++		switch (event.type) {
++			case "turn/start":
++				turn = data["turn"];
++				nextStep = 1;
++				openStep = null;
++				remap = null;
++				break;
++			case "turn/end":
++				turn = null;
++				openStep = null;
++				remap = null;
++				break;
++			case "step/start": {
++				if (turn === null || data["turn"] !== turn || openStep !== null) break;
++				if (data["step"] !== nextStep) {
++					console.warn(`[session] repaired step/start ${turn}/${data["step"]} -> ${nextStep}`);
++					remap = { from: data["step"], to: nextStep };
++					data["step"] = nextStep;
++				}
++				openStep = nextStep;
++				break;
++			}
++			case "step/end":
++				if (remap !== null && data["turn"] === turn && data["step"] === remap.from) data["step"] = remap.to;
++				openStep = null;
++				nextStep += 1;
++				remap = null;
++				break;
++			default:
++				if (remap !== null && data["turn"] === turn && data["step"] === remap.from) data["step"] = remap.to;
++				break;
++		}
++	}
++}
++
+ function assertReleasedV4Relationships(artifact, knownEventTypes) {
++	repairV4StepSequence(artifact);
+ 	const ids = /* @__PURE__ */ new Set();
+ 	const names = /* @__PURE__ */ new Set();
+ 	for (const event of artifact.events) {
+--- a/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -1,7 +1,7 @@
+ import z from "@deepseek-ai/schemastery";
+ import { SessionFormatUnsupportedMigrationError, createSessionFormatCatalogWithChildren, historicalSessionFormatCatalog, sessionFormatCatalog } from "@deepseek-ai/dsh-session-format-catalog";
+ import { readdirSync } from "node:fs";
+-import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";
++import { copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
+ import { basename, dirname, isAbsolute, join, parse, resolve, toNamespacedPath } from "node:path";
+ import { performance } from "node:perf_hooks";
+ import { scheduler } from "node:timers/promises";
+@@ -657,16 +657,234 @@
+ * lockers verify against. The browser worker stubs the native flock entry to
+ * immediate success: it is single-process, so the in-process write claim
+ * already excludes every writer.
++* Where no kernel arbiter exists the lease becomes a directory beside the log
++* (`session.lock.d`) and `mkdir` is the arbiter: creation either wins or fails
++* `EEXIST`, atomically across processes, and the holder records its pid inside
++* it. The record carries the holder's pid and its `/proc/<pid>/stat` start time, so
++* "still exists" means "still that process": a pid the kernel recycled is broken out
++* of at once, where `EPERM` for a stranger's pid used to read as alive and lock the
++* session for good. A holder that cannot be identified at all is taken over only
++* past a long threshold, because a throttled writer that is still alive must never
++* lose exclusion. Android takes this path because its native flock entry is a
++* deliberate no-op, which let two processes "acquire" one session at once.
+ * @module @deepseek-ai/dsh-session-persistence-jsonl/lease
+ */
+ /** Base name of the kernel lock file inside a session's directory. */
+ const LEASE_FILENAME = "session.lock";
+-/** Whether a flock failure means another descriptor holds the lock. */
++/** Suffix of the directory-form lease (`session.lock.d`) used where no kernel arbiter exists. */
++const LEASE_DIR_SUFFIX = ".d";
++/** Name of the holder record inside a directory-form lease. */
++const LEASE_PID_FILENAME = "pid";
++/** Name of the holder identity record inside a directory-form lease (`/proc/<pid>/stat` field 22). */
++const LEASE_START_FILENAME = "start";
++/**
++* How long an unidentifiable holder may keep a lease before a successor takes it
++* over. A live writer throttled by the platform can stay silent for a long time,
++* and expropriating it interleaves two writers over one log, so this is a last
++* resort and deliberately long: thirty minutes by default, ten minutes is the
++* lowest a setting may go (`DSH_SESSION_LEASE_TAKEOVER_MS`).
++*/
++const LEASE_TAKEOVER_MS = (() => {
++	const configured = Number.parseInt(process.env.DSH_SESSION_LEASE_TAKEOVER_MS ?? "", 10);
++	return Number.isSafeInteger(configured) && configured >= 600000 ? configured : 1800000;
++})();
++/**
++* Whether `tryLockExclusive` can arbitrate on this platform. Android has no
++* prebuilt binding and its native entry deliberately resolves to a no-op, so a
++* syscall failure there can never report contention — both writers would
++* "acquire" the same session. That platform takes the atomic-`mkdir` lease
++* instead; every other platform keeps the kernel lock unchanged.
++*/
++const LEASE_USES_KERNEL_FLOCK = process.platform !== "android";
++/** Whether a lease failure means another holder keeps the lock. */
+ function isLockContention(error) {
+ 	const code = error?.code;
+ 	return code === "EAGAIN" || code === "EWOULDBLOCK";
+ }
+ /**
++* Synthesize the contention failure the kernel would have raised. `EAGAIN` is
++* the errno the caller matches on, so the directory lease reports contention
++* exactly as `flock` does.
++* @returns the contention error.
++*/
++function leaseContention() {
++	const error = /* @__PURE__ */ new Error("EAGAIN: the session write lease is held by another process");
++	error.code = "EAGAIN";
++	error.errno = 11;
++	error.syscall = "mkdir";
++	return error;
++}
++/**
++* Read one process's start time: field 22 of `/proc/<pid>/stat`, in clock ticks
++* since boot. A pid is not an identity -- the kernel hands the same number to a
++* later process -- so the holder records this token and a successor compares it.
++* The field list is split after the last `)`: `comm` (field 2) is parenthesised
++* and may itself contain spaces and parentheses, which puts state (field 3) at
++* index 0 and starttime (field 22) at index 19.
++* @param pid - the process id to identify.
++* @returns the start-time token, or undefined when procfs cannot answer.
++*/
++async function readProcessStartTime(pid) {
++	try {
++		const stat = await readFile(`/proc/${pid}/stat`, "utf8");
++		const starttime = stat.slice(stat.lastIndexOf(")") + 1).trim().split(" ")[19];
++		return starttime !== undefined && /^[0-9]+$/.test(starttime) ? starttime : undefined;
++	} catch {
++		return undefined;
++	}
++}
++/**
++* How a recorded holder pid answers a zero-signal probe. `EPERM` is kept apart
++* from `ESRCH` on purpose: it says the pid exists under another uid, which is the
++* recycled-pid case, not proof that our writer is still there.
++* @param pid - the recorded holder pid.
++* @returns `"running"`, `"gone"`, `"denied"` or `"unknown"`.
++*/
++function probeProcess(pid) {
++	try {
++		process.kill(pid, 0);
++		return "running";
++	} catch (error) {
++		const code = error?.code;
++		if (code === "ESRCH") return "gone";
++		if (code === "EPERM") return "denied";
++		return "unknown";
++	}
++}
++/**
++* Judge a recorded directory-lease holder.
++*
++* `EPERM` alone is not proof of life: an app whose old pid was handed to a process
++* under another uid answers `EPERM` forever, which is the zombie lease that locked
++* a session out for good. Identity comes from the start time instead -- same pid
++* and same start time is the same process, a different start time is a recycled
++* pid -- and only when neither side can be read does the long takeover threshold
++* decide. Two writers over one log is the outcome worth waiting for, so every
++* unclear answer keeps the lease.
++* @param record - the observed holder record and its age.
++* @returns `"held"`, `"gone"`, `"reused"` or `"stale"`.
++*/
++async function leaseHolderVerdict(record) {
++	const current = await readProcessStartTime(record.pid);
++	if (record.start !== undefined && current !== undefined) return current === record.start ? "held" : "reused";
++	if (probeProcess(record.pid) === "gone") return "gone";
++	return record.ageMs >= LEASE_TAKEOVER_MS ? "stale" : "held";
++}
++/**
++* Read the holder pid recorded inside a directory-form lease.
++* @param dir - the lease directory.
++* @returns the pid, or 0 when no usable record exists.
++*/
++async function readLeaseHolder(dir) {
++	try {
++		return Number.parseInt((await readFile(join(dir, LEASE_PID_FILENAME), "utf8")).trim(), 10) || 0;
++	} catch {
++		return 0;
++	}
++}
++/**
++* Read the holder identity token recorded inside a directory-form lease.
++* @param dir - the lease directory.
++* @returns the start-time token, or undefined when no usable record exists.
++*/
++async function readLeaseStart(dir) {
++	try {
++		const token = (await readFile(join(dir, LEASE_START_FILENAME), "utf8")).trim();
++		return /^[0-9]+$/.test(token) ? token : undefined;
++	} catch {
++		return undefined;
++	}
++}
++/**
++* Read everything a verdict needs about a directory-form lease: the holder pid, the
++* identity token it wrote, and how long the lease has existed. The directory is
++* created and then written once, so its mtime is that moment; an unreadable mtime
++* yields age 0, which can only keep a lease, never break one.
++* @param dir - the lease directory.
++* @param observed - the `dev`/`ino`/`mtime` capture taken when the lease was seen.
++* @returns the holder record.
++*/
++async function readLeaseRecord(dir, observed) {
++	const pid = await readLeaseHolder(dir);
++	const born = Number(observed.mtimeMs);
++	return {
++		pid,
++		start: await readLeaseStart(dir),
++		ageMs: Number.isFinite(born) ? Date.now() - born : 0
++	};
++}
++/**
++* Whether `dir` is still the exact directory a lease observation captured. A
++* lease is identified by inode, not by path, so a lease a successor already
++* broke and recreated is never mistaken for the observed one.
++* @param dir - the lease directory path.
++* @param inode - the `dev`/`ino` pair captured at creation.
++* @returns true when the path still names that directory.
++*/
++async function isSameLeaseDirectory(dir, inode) {
++	try {
++		const current = await stat(dir, { bigint: true });
++		return current.dev === inode.dev && current.ino === inode.ino;
++	} catch {
++		return false;
++	}
++}
++/**
++* Create `dir` as this process's lease. `mkdir` is the arbiter: it either
++* creates the directory or fails `EEXIST`, and that decision is atomic across
++* processes. A recorded holder that is still the same process keeps the lease —
++* identity is pid plus its `/proc/<pid>/stat` start time, because `kill(pid, 0)`
++* answering `EPERM` for a recycled pid used to read as alive and lock the session
++* for good. A recycled pid or a provably absent one is broken out of at once; a
++* holder that cannot be identified at all is taken over only past
++* {@link LEASE_TAKEOVER_MS}, since a throttled writer that is still alive must
++* never lose exclusion.
++* @param dir - the lease directory to create.
++* @returns the `dev`/`ino` capture of the created directory.
++* @throws a contention failure (EAGAIN) while another holder keeps the lease; a
++*   broken dead holder's lease is reported the same way with `retry` set, so the
++*   caller re-runs the `mkdir` that decides the next owner.
++*/
++async function createLeaseDirectory(dir) {
++	try {
++		await mkdir(dir, { mode: 448 });
++	} catch (error) {
++		if (error?.code !== "EEXIST") throw error;
++		const observed = await stat(dir, { bigint: true });
++		const record = await readLeaseRecord(dir, observed);
++		if (record.pid === 0) {
++			/* An absent or malformed record is not proof of death: refuse rather than risk a second writer. */
++			console.error(`[session] refusing the session write lease: no readable holder record in ${join(dir, LEASE_PID_FILENAME)} (${dir})`);
++			throw leaseContention();
++		}
++		const verdict = await leaseHolderVerdict(record);
++		if (verdict === "held") throw leaseContention();
++		if (verdict === "reused") console.error(`[session] breaking a session write lease whose pid was recycled: holder=${record.pid} recorded-start=${record.start} current-start=${await readProcessStartTime(record.pid)} probe=${probeProcess(record.pid)} (${dir})`);
++		else if (verdict === "stale") console.error(`[session] taking over an unidentifiable session write lease past the ${Math.round(LEASE_TAKEOVER_MS / 1000)}s threshold: holder=${record.pid} recorded-start=${record.start ?? "unknown"} probe=${probeProcess(record.pid)} age=${Math.round(record.ageMs / 1000)}s (${dir}) — a live writer behind that pid would lose exclusion, so this only fires when nothing identifies it`);
++		else console.error(`[session] breaking an abandoned session write lease (holder=${record.pid}, that pid is gone): ${dir}`);
++		/* Break it only while the observed record, identity, and inode still name that
++		 * dead holder: a lease a successor already replaced is the successor's, not ours. */
++		if ((await readLeaseHolder(dir)) === record.pid && (await readLeaseStart(dir)) === record.start && await isSameLeaseDirectory(dir, observed)) await rm(dir, { recursive: true, force: true });
++		const retry = leaseContention();
++		retry.retry = true;
++		throw retry;
++	}
++	const inode = await stat(dir, { bigint: true });
++	try {
++		await writeFile(join(dir, LEASE_PID_FILENAME), String(process.pid));
++		/* Record this process's kernel identity beside the pid: without it a successor cannot
++		 * tell "the same writer" from "a stranger the kernel handed this pid to", which is the
++		 * zombie lease. Best effort only -- a missing token falls back to the long takeover
++		 * threshold, never to a blind break. */
++		const start = await readProcessStartTime(process.pid);
++		if (start !== undefined) await writeFile(join(dir, LEASE_START_FILENAME), start);
++	} catch (error) {
++		await rm(dir, { recursive: true, force: true }).catch(() => {});
++		throw error;
++	}
++	return inode;
++}
++/**
+ * One held write lock. Constructed only by {@link SessionWriteLease.acquire};
+ * `release` closes the descriptor or handle, which is what releases the lock.
+ */
+@@ -704,6 +922,26 @@
+ 			});
+ 		}
+ 		/* v8 ignore stop */
++		/* v8 ignore start -- only Android lacks a kernel arbiter; Linux and Windows coverage exercise the other two kinds. */
++		if (!LEASE_USES_KERNEL_FLOCK) {
++			const leaseDir = `${path}${LEASE_DIR_SUFFIX}`;
++			for (let attempt = 0; attempt < 4; attempt += 1) {
++				try {
++					const inode = await createLeaseDirectory(leaseDir);
++					return new SessionWriteLease({
++						kind: "dir",
++						dir: leaseDir,
++						inode
++					});
++				} catch (error) {
++					if (!isLockContention(error)) throw error;
++					/* A broken dead holder only asks for another `mkdir`; a live holder owns the session. */
++					if (error.retry !== true) throw new SessionAlreadyOwnedError(id);
++				}
++			}
++			throw new SessionAlreadyOwnedError(id);
++		}
++		/* v8 ignore stop */
+ 		for (let attempt = 0; attempt < 3; attempt += 1) {
+ 			const handle = await open(path, "w");
+ 			try {
+@@ -745,6 +983,14 @@
+ 			return;
+ 		}
+ 		/* v8 ignore stop */
++		/* v8 ignore start -- only Android takes the directory lease; Linux and Windows coverage exercise the other two kinds. */
++		if (this.held.kind === "dir") {
++			/* Remove the lease only while it is still this holder's: a successor that
++			 * already broke and replaced it owns that path now. */
++			if (await isSameLeaseDirectory(this.held.dir, this.held.inode)) await rm(this.held.dir, { recursive: true, force: true }).catch(() => {});
++			return;
++		}
++		/* v8 ignore stop */
+ 		await this.held.handle.close();
+ 	}
+ };
+@@ -2040,6 +2286,103 @@
+ 		await internals.fs.rm(path);
+ 	} catch (_redundantStageRemoveFailed) {}
+ }
++/**
++ * Publish `staged` as `target` without overwriting an existing file.
++ *
++ * POSIX uses a hard link, which some Android app-storage volumes refuse
++ * (EACCES/EPERM/ENOTSUP). The fallback must keep BOTH properties the link gave
++ * us, because session logs are read while they are written:
++ *
++ *   - exclusive: an existing target means "someone else got there first";
++ *   - atomic: a reader must never observe a half-written log.
++ *
++ * A plain copy keeps neither: it truncates the target and fills it over time, so
++ * an interrupted publish leaves a log with a hole in it. Serializing on a lock
++ * file and then renaming satisfies both -- rename is atomic, and the lock makes
++ * the existence check exclusive.
++ *
++ * @returns true when the target was created, false when it already existed.
++ */
++const LINK_UNSUPPORTED = new Set(["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV"]);
++async function publishExclusive(staged, target) {
++	try {
++		await link(staged, target);
++		return true;
++	} catch (error) {
++		if (error?.code === "EEXIST") return false;
++		if (!LINK_UNSUPPORTED.has(error?.code)) throw error;
++	}
++	const lock = `${target}.publish.lock`;
++	let handle;
++	for (let attempt = 0;; attempt += 1) {
++		try {
++			handle = await open(lock, "wx", 384);
++			/* Record who holds it. The age alone cannot answer "is the writer still
++			 * alive?": under low-battery throttling a live writer can sit silent for
++			 * longer than any threshold, and taking its lock then produces exactly the
++			 * two-writer interleaving that corrupts the log. */
++			try {
++				/* pid plus this process's kernel identity, so a later publisher can tell "the
++				 * same writer" from "a stranger the kernel handed this pid to". The first token
++				 * stays a bare integer: older builds parse this file as a pid. */
++				const start = await readProcessStartTime(process.pid);
++				await handle.writeFile(start === undefined ? String(process.pid) : `${process.pid} ${start}`);
++			} catch {
++			}
++			break;
++		} catch (error) {
++			if (error?.code !== "EEXIST") throw error;
++			try {
++				const age = Date.now() - (await stat(lock)).mtimeMs;
++				let holder = 0;
++				let start = 0;
++				try {
++					const fields = (await readFile(lock, "utf8")).trim().split(" ");
++					holder = Number.parseInt(fields[0] ?? "", 10) || 0;
++					start = Number.parseInt(fields[1] ?? "", 10) || 0;
++				} catch {
++					holder = 0;
++					start = 0;
++				}
++				/* Same judgement as the session write lease (P28): a pid is not an identity, and
++				 * `EPERM` used to read as "alive" here as well, so a lock whose pid the kernel
++				 * recycled belonged to a stranger that nobody could ever break. Only a proven
++				 * recycled pid is broken -- every unclear answer keeps the lock, because
++				 * expropriating a live publisher interleaves two writers over one log. */
++				let alive = false;
++				if (holder > 0) {
++					const recordedStart = start > 0 ? String(start) : undefined;
++					const currentStart = recordedStart === undefined ? undefined : await readProcessStartTime(holder);
++					if (recordedStart !== undefined && currentStart !== undefined) alive = currentStart === recordedStart;
++					else alive = probeProcess(holder) !== "gone";
++				}
++				if ((holder > 0 && !alive) || (holder === 0 && age > 30000)) {
++					console.error(`[session] breaking an abandoned publish-lock (holder=${holder || "unknown"}, ${Math.round(age / 1000)}s old): ${lock}`);
++					await rm(lock, { force: true });
++					continue;
++				}
++			} catch {
++				continue;
++			}
++			/* v8 ignore next -- the lock only exists while another publish is mid-flight. */
++			if (attempt >= 20) return false;
++			await new Promise((resolve) => setTimeout(resolve, 25));
++		}
++	}
++	try {
++		try {
++			await stat(target);
++			return false;
++		} catch (error) {
++			if (error?.code !== "ENOENT") throw error;
++		}
++		await rename(staged, target);
++		return true;
++	} finally {
++		await handle.close().catch(() => {});
++		await rm(lock, { force: true }).catch(() => {});
++	}
++}
+ async function publishCurrentExclusive(staged, currentPath, internals) {
+ 	if (internals.platform === "win32") try {
+ 		await internals.publishNewWin32(staged, currentPath);
+@@ -2050,14 +2393,7 @@
+ 		/* v8 ignore next -- the filesystem error is already complete. */
+ 		throw error;
+ 	}
+-	try {
+-		await internals.fs.link(staged, currentPath);
+-	} catch (error) {
+-		/* v8 ignore else -- a non-collision filesystem error propagates unchanged. */
+-		if (isEEXIST(error)) return false;
+-		/* v8 ignore next -- the filesystem error is already complete. */
+-		throw error;
+-	}
++	if (!await publishExclusive(staged, currentPath)) return false;
+ 	await syncDirectory(dirname(currentPath), internals);
+ 	return true;
+ }
+@@ -2637,6 +2973,9 @@
+ 			if (prepared.status === "prepared") stored = await this.publishStoredMigration(id, prepared);
+ 			else stored = prepared;
+ 			options?.signal?.throwIfAborted();
++			/* 抢救过的日志里还留着损坏尾部：先按完整事件流重建，再让句柄追加，
++			 * 否则新事件会落在损坏字节之后而永久读不回来。 */
++			if (stored.salvaged === true) await this.rewriteSalvagedLog(stored);
+ 			return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, "write", {
+ 				cursor: stored.events.length,
+ 				materialized: true,
+@@ -3109,7 +3448,15 @@
+ 			}
+ 			signal?.throwIfAborted();
+ 			const complete = scanner.checkpoint();
+-			if (complete.committedBytes !== complete.inputBytes) throw new Error("corrupt Zstandard session log: complete frame contains a torn JSONL record");
++			/* 完整帧里出现接不上的记录：另一个写入者把自己的 seq 追加进了同一份日志。
++			 * 0.2.1-rc.2 在这里改成直接抛错；本平台保留「服务连续前缀」的语义，并让写入方
++			 * 知道要重建日志 —— 否则新事件会追加在损坏字节之后，而之后每次读取只认连续前缀，
++			 * 新事件就此永久消失（三份现场日志 100% 复现）。 */
++			let salvaged = false;
++			if (complete.committedBytes !== complete.inputBytes) {
++				console.error("[session] torn JSONL record in the last complete frame; serving the intact prefix (the next write rebuilds the log)");
++				salvaged = true;
++			}
+ 			if (tornStart === void 0) {
+ 				const prefix = scanner.finish();
+ 				return {
+@@ -3117,7 +3464,8 @@
+ 					inheritedEventCount: prefix.inheritedEventCount,
+ 					events: prefix.events,
+ 					tornTruncateTo: void 0,
+-					recoveredTail: []
++					recoveredTail: [],
++					salvaged
+ 				};
+ 			}
+ 			let recoveredPlaintext = Buffer.alloc(0);
+@@ -3354,7 +3702,7 @@
+ 		const tmp = await this.writeSyncedTempFile(finalPath, content);
+ 		let linked = false;
+ 		try {
+-			await link(tmp, finalPath);
++			await publishExclusive(tmp, finalPath);
+ 			linked = true;
+ 		} finally {
+ 			/* v8 ignore next -- link failure is the TOCTOU/IO race guarded above; not reachable in test */
+@@ -3465,8 +3813,32 @@
+ 		}
+ 	}
+ 	/** Truncate the log file to `offset` bytes and fsync (discard the crash tail). */
++	/**
++	* 把"被抢救过"的日志重建成单一连续事件流：先留证据，再原子替换。
++	* 不依赖物理行与逻辑事件的换算，任何折叠/替换语义都不会算错截断点。
++	* @param stored - the salvaged stored log to rebuild from.
++	*/
++	async rewriteSalvagedLog(stored) {
++		const meta = stored.meta;
++		const path = logPath(this.root, meta.cwd, meta.id, this.compression);
++		const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
++		await copyFile(path, `${path}.corrupt-${stamp}.bak`).catch(() => {});
++		const headerValue = sessionFormatCatalog.encodeCurrentHeader(meta, stored.inheritedEventCount);
++		const headerLine = Buffer.from(`${stringifyJson(headerValue, "session header")}
++`);
++		const parts = [this.compression === "zstd" ? await compressZstdFrame(headerLine) : headerLine];
++		for (let offset = 0; offset < stored.events.length; offset += 512) parts.push(await this.encodeEventBatch(stored.events.slice(offset, offset + 512)));
++		const staged = `${path}.repair-${process.pid}.tmp`;
++		await writeFile(staged, Buffer.concat(parts));
++		await rename(staged, path);
++		this.coldLogMemo.delete(meta.id);
++		console.error(`[session] session "${meta.id}": rebuilt the log from its ${stored.events.length}-event intact prefix; damaged bytes kept as .corrupt-${stamp}.bak`);
++	}
+ 	async repair(meta, offset) {
+ 		const path = logPath(this.root, meta.cwd, meta.id, this.compression);
++		/* 自动修复会永久删掉损坏字节：先留一份证据（两次事故都是靠它定位的）。 */
++		const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
++		await copyFile(path, `${path}.corrupt-${stamp}.bak`).catch(() => {});
+ 		await truncate(path, offset);
+ 		const handle = await open(path, "r+");
+ 		try {
+--- a/@deepseek-ai/dsh-web-frontend/dist/index.html
++++ b/@deepseek-ai/dsh-web-frontend/dist/index.html
+@@ -10,6 +10,190 @@
+     <link rel="icon" type="image/svg+xml" href="./favicon-dark.svg" media="(prefers-color-scheme: dark)" />
+     <link rel="icon" type="image/svg+xml" href="./favicon.svg" media="(prefers-color-scheme: light)" />
+     <title>DeepSeek Harness</title>
++<script>
++/* dsh-android-polyfill v1 */
++(function () {
++  'use strict';
++  var define = function (target, name, value) {
++    try {
++      Object.defineProperty(target, name, { value: value, writable: true, configurable: true, enumerable: false });
++    } catch (error) {
++      target[name] = value;
++    }
++  };
++  var toInteger = function (value) {
++    var n = Number(value);
++    if (n !== n || n === 0) return 0;
++    if (n === Infinity || n === -Infinity) return n;
++    return n < 0 ? Math.ceil(n) : Math.floor(n);
++  };
++  var resolveIndex = function (length, index) {
++    var k = toInteger(index);
++    if (k < 0) k += length;
++    return k < 0 || k >= length ? -1 : k;
++  };
++
++  /* Promise.withResolvers -- Chrome 119. The gateway/connection client calls it
++     while wiring the socket, so its absence is the "reconnecting" hang itself. */
++  if (typeof Promise.withResolvers !== 'function') {
++    define(Promise, 'withResolvers', function withResolvers() {
++      var resolve;
++      var reject;
++      var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
++      return { promise: promise, resolve: resolve, reject: reject };
++    });
++  }
++
++  /* AbortSignal.any -- Chrome 116. Reason of the first aborted input wins. */
++  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any !== 'function') {
++    define(AbortSignal, 'any', function any(signals) {
++      var controller = new AbortController();
++      var list = Array.prototype.slice.call(signals);
++      var i;
++      for (i = 0; i < list.length; i++) {
++        if (list[i].aborted) {
++          controller.abort(list[i].reason);
++          return controller.signal;
++        }
++      }
++      var relay = function (signal) {
++        signal.addEventListener('abort', function () {
++          controller.abort(signal.reason);
++        }, { once: true });
++      };
++      for (i = 0; i < list.length; i++) relay(list[i]);
++      return controller.signal;
++    });
++  }
++
++  /* AbortSignal.prototype.throwIfAborted -- Chrome 100. */
++  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.prototype.throwIfAborted !== 'function') {
++    define(AbortSignal.prototype, 'throwIfAborted', function throwIfAborted() {
++      if (!this.aborted) return;
++      if (this.reason !== undefined) throw this.reason;
++      var error;
++      try {
++        error = new DOMException('signal is aborted without reason', 'AbortError');
++      } catch (missing) {
++        error = new Error('signal is aborted without reason');
++        error.name = 'AbortError';
++      }
++      throw error;
++    });
++  }
++
++  /* Object.hasOwn -- Chrome 93. */
++  if (typeof Object.hasOwn !== 'function') {
++    define(Object, 'hasOwn', function hasOwn(object, property) {
++      if (object === null || object === undefined) throw new TypeError('Cannot convert undefined or null to object');
++      return Object.prototype.hasOwnProperty.call(Object(object), property);
++    });
++  }
++
++  /* Array.prototype.at / String.prototype.at -- Chrome 92. */
++  if (typeof Array.prototype.at !== 'function') {
++    define(Array.prototype, 'at', function at(index) {
++      if (this === null || this === undefined) throw new TypeError('Array.prototype.at called on null or undefined');
++      var object = Object(this);
++      var k = resolveIndex(object.length >>> 0, index);
++      return k < 0 ? undefined : object[k];
++    });
++  }
++  if (typeof String.prototype.at !== 'function') {
++    define(String.prototype, 'at', function at(index) {
++      if (this === null || this === undefined) throw new TypeError('String.prototype.at called on null or undefined');
++      var text = String(this);
++      var k = resolveIndex(text.length, index);
++      return k < 0 ? undefined : text.charAt(k);
++    });
++  }
++
++  /* Array.prototype.findLast / findLastIndex -- Chrome 97. */
++  if (typeof Array.prototype.findLast !== 'function') {
++    define(Array.prototype, 'findLast', function findLast(predicate, thisArg) {
++      if (this === null || this === undefined) throw new TypeError('Array.prototype.findLast called on null or undefined');
++      if (typeof predicate !== 'function') throw new TypeError('predicate must be a function');
++      var object = Object(this);
++      for (var i = (object.length >>> 0) - 1; i >= 0; i--) {
++        var value = object[i];
++        if (predicate.call(thisArg, value, i, object)) return value;
++      }
++      return undefined;
++    });
++  }
++  if (typeof Array.prototype.findLastIndex !== 'function') {
++    define(Array.prototype, 'findLastIndex', function findLastIndex(predicate, thisArg) {
++      if (this === null || this === undefined) throw new TypeError('Array.prototype.findLastIndex called on null or undefined');
++      if (typeof predicate !== 'function') throw new TypeError('predicate must be a function');
++      var object = Object(this);
++      for (var i = (object.length >>> 0) - 1; i >= 0; i--) {
++        if (predicate.call(thisArg, object[i], i, object)) return i;
++      }
++      return -1;
++    });
++  }
++
++  /* Array.prototype.toSorted / toReversed -- Chrome 110. Both copy first:
++     the whole point is that the receiver is left alone. */
++  if (typeof Array.prototype.toSorted !== 'function') {
++    define(Array.prototype, 'toSorted', function toSorted(compareFn) {
++      if (this === null || this === undefined) throw new TypeError('Array.prototype.toSorted called on null or undefined');
++      var copy = Array.prototype.slice.call(Object(this));
++      copy.sort(compareFn);
++      return copy;
++    });
++  }
++  if (typeof Array.prototype.toReversed !== 'function') {
++    define(Array.prototype, 'toReversed', function toReversed() {
++      if (this === null || this === undefined) throw new TypeError('Array.prototype.toReversed called on null or undefined');
++      return Array.prototype.slice.call(Object(this)).reverse();
++    });
++  }
++
++  /* structuredClone -- Chrome 98. The settings screens clone their state tree
++     before saving; a JSON-ish deep copy covers what they hold. */
++  if (typeof structuredClone !== 'function') {
++    var cloneOne = function (value, seen) {
++      if (value === null || typeof value !== 'object') return value;
++      if (seen.has(value)) return seen.get(value);
++      var tag = Object.prototype.toString.call(value);
++      var copy;
++      var keys;
++      var i;
++      if (tag === '[object Date]') return new Date(value.getTime());
++      if (tag === '[object RegExp]') return new RegExp(value.source, value.flags);
++      if (tag === '[object ArrayBuffer]') return value.slice(0);
++      if (tag === '[object Map]') {
++        copy = new Map();
++        seen.set(value, copy);
++        value.forEach(function (entryValue, entryKey) {
++          copy.set(cloneOne(entryKey, seen), cloneOne(entryValue, seen));
++        });
++        return copy;
++      }
++      if (tag === '[object Set]') {
++        copy = new Set();
++        seen.set(value, copy);
++        value.forEach(function (entry) { copy.add(cloneOne(entry, seen)); });
++        return copy;
++      }
++      if (ArrayBuffer.isView(value)) {
++        var buffer = cloneOne(value.buffer, seen);
++        if (tag === '[object DataView]') return new DataView(buffer, value.byteOffset, value.byteLength);
++        return new value.constructor(buffer, value.byteOffset, value.length);
++      }
++      copy = Array.isArray(value) ? new Array(value.length) : Object.create(Object.getPrototypeOf(value));
++      seen.set(value, copy);
++      keys = Object.keys(value);
++      for (i = 0; i < keys.length; i++) copy[keys[i]] = cloneOne(value[keys[i]], seen);
++      return copy;
++    };
++    define(window, 'structuredClone', function structuredClone(value) {
++      return cloneOne(value, new Map());
++    });
++  }
++})();
++</script>
+     <script type="module" crossorigin src="./assets/index-DhwETCdw.js"></script>
+     <link rel="stylesheet" crossorigin href="./assets/index-B-Ft6Qw2.css">
+   </head>
+--- a/@deepseek-ai/node-addon-system/lib/flock.js
++++ b/@deepseek-ai/node-addon-system/lib/flock.js
+@@ -37,6 +37,14 @@
+  *   platforms, and addon loading failures reject; importing alone does not load it.
+  */
+ export async function tryLockExclusive(fd) {
++    /*
++     * Android: no native binding exists for bionic, and the module's own design
++     * note records that a single-process runtime already excludes writers
++     * in-process -- the browser worker stubs this entry for the same reason.
++     */
++    if (process.platform === 'android') {
++        return;
++    }
+     const errno = await new Promise((resolve) => {
+         loadBinding().tryLock(fd, resolve);
+     });
+--- a/node-addon-require-builtin/lib/index.js
++++ b/node-addon-require-builtin/lib/index.js
+@@ -1,4 +1,20 @@
+ "use strict";
++/*
++ * JS stand-in for node-addon-require-builtin (Android / no prebuilt binding).
++ *
++ * Shape is identical to the published CJS entry:
++ *   requireBuiltin(id), isAllowedInternalId(id), getBindingInfo(), default
++ *
++ * The only consumer that matters at boot is @deepseek-ai/dsh-app-boot's
++ * internalModules(), which asks for five internal ids and then patches
++ *   - cjsModule.Module._resolveFilename   (works: public node:module)
++ *   - esmLoader.resolveSync              (patched, not called by the host)
++ * plus reads getCjsConditions()/getDefaultConditions()/defaultResolve.
++ *
++ * Conditions were probed against the target runtime (bionic node v24.18.0):
++ *   ESM: node, node-addons, import, module-sync
++ *   CJS: node, node-addons, require, module-sync
++ */
+ var __importDefault = (this && this.__importDefault) || function (mod) {
+     return (mod && mod.__esModule) ? mod : { "default": mod };
+ };
+@@ -6,18 +22,97 @@
+ exports.requireBuiltin = requireBuiltin;
+ exports.isAllowedInternalId = isAllowedInternalId;
+ exports.getBindingInfo = getBindingInfo;
+-const node_path_1 = __importDefault(require("node:path"));
+-const { createEntryApi } = require('node-addon-native-custom-loader');
+-const api = createEntryApi(node_path_1.default.resolve(__dirname, '..'));
+-function requireBuiltin(moduleId) {
+-    return api.requireBuiltin(moduleId);
++
++const Module = require("node:module");
++const { pathToFileURL, fileURLToPath } = require("node:url");
++
++const ESM_CONDITIONS = new Set(["node", "node-addons", "import", "module-sync"]);
++const CJS_CONDITIONS = new Set(["node", "node-addons", "require", "module-sync"]);
++
++// --- ESM resolver -----------------------------------------------------------
++// Synchronous best-effort ESM resolution. Only reached through the host's
++// routing adapter; plain `node_modules` resolution is what actually runs on the
++// flat Android payload, so this exists to keep the adapter honest if called.
++function toRequireAnchor(parentURL) {
++    const parent = parentURL ?? pathToFileURL(process.cwd() + "/").href;
++    if (parent.startsWith("node:")) return pathToFileURL(process.cwd() + "/anchor.cjs").href;
++    if (parent.startsWith("file:")) return parent;
++    return pathToFileURL(parent).href;
++}
++
++function resolveFromParent(specifier, parentURL) {
++    if (typeof specifier !== "string") throw new TypeError("specifier must be a string");
++    if (specifier.startsWith("node:")) return { url: specifier, format: "builtin" };
++    if (specifier.startsWith("file:")) return { url: specifier };
++    if (specifier.startsWith("/")) return { url: pathToFileURL(specifier).href };
++    const anchor = toRequireAnchor(parentURL);
++    const req = Module.createRequire(anchor);
++    const resolved = req.resolve(specifier);
++    if (resolved.startsWith("node:")) return { url: resolved, format: "builtin" };
++    return { url: pathToFileURL(resolved).href };
++}
++
++function defaultResolve(specifier, context) {
++    return resolveFromParent(specifier, context?.parentURL);
+ }
+-function isAllowedInternalId(moduleId) {
+-    return api.isAllowedInternalId(moduleId);
++
++const esmLoader = {
++    version: "v2",
++    resolveSync(parent, request) {
++        // Host calls: resolveSync(parentURL, { specifier, attributes })
++        const specifier = request !== null && typeof request === "object" && "specifier" in request
++            ? request.specifier
++            : request;
++        return resolveFromParent(specifier, parent);
++    },
++    // cordis-plugin-loader v2 path: loader.internal.import(specifier, baseUrl, attributes)
++    async import(specifier, parentURL, attributes) {
++        const resolve = esmLoader.resolveSync;
++        const resolved = resolve.call(esmLoader, parentURL, { specifier, attributes: attributes ?? {} });
++        return await import(resolved.url);
++    },
++    // Present so the host takes the "modern" Node 24 branch.
++    getOrCreateModuleJob() {
++        throw new Error("node-addon-require-builtin (js shim): ESM module job creation is not available without the native binding");
++    },
++    getModuleJobForImport() {
++        throw new Error("node-addon-require-builtin (js shim): ESM module job creation is not available without the native binding");
++    },
++};
++
++function getCjsConditions() { return CJS_CONDITIONS; }
++function getDefaultConditions() { return ESM_CONDITIONS; }
++
++const INTERNALS = {
++    "internal/modules/cjs/loader": { Module },
++    "internal/modules/esm/loader": {
++        getOrInitializeCascadedLoader() { return esmLoader; },
++        default: esmLoader,
++    },
++    "internal/modules/helpers": { getCjsConditions },
++    "internal/modules/esm/utils": { getDefaultConditions },
++    "internal/modules/esm/resolve": { defaultResolve },
++};
++
++function requireBuiltin(moduleId) {
++    const found = INTERNALS[moduleId];
++    if (found !== undefined) return found;
++    throw new Error("node-addon-require-builtin (js shim): unsupported internal module " + String(moduleId));
+ }
++
++function isAllowedInternalId() { return true; }
++
+ function getBindingInfo() {
+-    return api.getBindingInfo();
++    return {
++        packageName: "node-addon-require-builtin",
++        variant: "js-shim",
++        requested: "android-arm64",
++        backend: "js",
++        optionalPackage: "node-addon-require-builtin-android-arm64",
++        native: false,
++    };
+ }
++
+ exports.default = {
+     requireBuiltin,
+     isAllowedInternalId,

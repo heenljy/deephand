@@ -246,6 +246,39 @@ public final class SessionFilesBridge {
         return file.getPath().equals(base.getPath()) || file.getPath().startsWith(base.getPath() + File.separator);
     }
 
+    private static File storageRoot() throws java.io.IOException {
+        if (android.os.Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) return null;
+        File root = android.os.Environment.getExternalStorageDirectory().getCanonicalFile();
+        return root.isDirectory() && root.canRead() ? root : null;
+    }
+
+    @JavascriptInterface
+    public String sharedRoot() {
+        try {
+            File root = storageRoot();
+            return root == null ? "" : root.getPath();
+        } catch (Exception ignored) { return ""; }
+    }
+
+    // Only a foreground, user-initiated directory confirmation may add a root.
+    static void rememberWorkspace(android.app.Activity activity, String path) {
+        if (path == null || !new File(path).isAbsolute()) return;
+        try {
+            File root = storageRoot();
+            File dir = new File(path).getCanonicalFile();
+            if (root != null && dir.isDirectory() && dir.canRead()
+                    && (dir.equals(root) || dir.getPath().startsWith(root.getPath() + File.separator))) {
+                activity.getSharedPreferences("chosen_workspaces", 0).edit().putBoolean(dir.getPath(), true).apply();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private boolean chosenWorkspace(File dir) throws java.io.IOException {
+        File root = storageRoot();
+        return root != null && inside(root,dir)
+            && activity.getSharedPreferences("chosen_workspaces", 0).getBoolean(dir.getPath(), false);
+    }
+
     private File workspace(String cwd) {
         if (cwd == null || !new File(cwd).isAbsolute()) return null;
         try {
